@@ -1,0 +1,11 @@
+package-as: Alembic
+
+# Only the addon goes in the zip: not its tests, tools or notes for people working on it.
+ignore:
+  - tests
+  - tools
+  - README.md
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown

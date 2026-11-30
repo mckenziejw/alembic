@@ -1,0 +1,18 @@
+## Interface: 16001
+## Title: Alembic
+## Notes: A guild order board for consumables: order from what your alchemists can make, see which mats to send, and track it to delivery.
+## Version: @project-version@
+## SavedVariables: AlembicDB
+## OptionalDeps: Auctionator, EllesmereUI
+
+Core\Init.lua
+Data\Recipes.lua
+Core\Catalog.lua
+Core\Comm.lua
+Core\Orders.lua
+Core\Ledger.lua
+Core\Plan.lua
+Core\Capture.lua
+Core\Commands.lua
+UI\Skin.lua
+UI\Window.lua
