@@ -4,6 +4,7 @@ package-as: Alembic
 ignore:
   - tests
   - tools
+  - media
   - README.md
 
 manual-changelog:
