@@ -123,7 +123,7 @@ end
 -- Slash ---------------------------------------------------------------------------------------
 
 local function help()
-  ns.Print("/alem - open the window: order from the Menu, follow it on My orders. Alchemists pick orders up on the Board.")
+  ns.Print("/alem - open the window: order from the Menu, follow it on My orders; To do lists what's waiting on you. Alchemists pick orders up on the Board.")
   ns.Print("  Everything below is also in the window, most of it on the Settings tab (/alem settings).")
   ns.Print("  /alem sync - ask the guild for anything your board is missing. /alem announce on|off - chat lines")
   ns.Print("  /alem minimap - show or hide the minimap button")

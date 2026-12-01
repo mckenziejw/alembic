@@ -11,6 +11,11 @@ ns.DEFAULTS = {
   raids = 1, -- how many raids your own kit should cover
   announce = true, -- a chat line for each mail or trade recorded, and for news of orders
   rows = 16,
+  toasts = true, -- news of orders also shows on screen for a few seconds (UI/Notify.lua)
+  remind = false, -- mats you owe are brought up again every half hour, not only at login (Core/Todo.lua)
+  scale = 1, -- of the window
+  toured = false, -- whether the walkthrough has been seen, or skipped
+  classOnly = false, -- the menu shows only what your class is expected to bring
 }
 
 local SCHEMA = 2 -- of the saved data: see ns.Db
@@ -40,6 +45,9 @@ function ns.Db()
     db.wants = db.wants or {} -- [alchemist of yours] = { at, items = { [itemID] = n } }: what they're short of on them (Catalog.Wants)
     db.banks = db.banks or {} -- [character] = true: characters of yours whose stock counts as yours (/alem bank)
     db.tracked = db.tracked or {} -- [name] = true: someone outside the guild you keep a ledger for
+    db.mailed = db.mailed or {} -- [raider of yours] = { [alchemist] = { [reagent] = { n, short, at } } }: mats in the mail (Orders.InMail)
+    db.received = db.received or {} -- [order id] = { [itemID] = n }: what you've collected of your own orders (Orders.Collected)
+    db.arrived = db.arrived or {} -- [order id] = when you heard it was sent: until you collect it (Core/Todo.lua)
     db.minimap = db.minimap or { hide = false, minimapPos = 215 } -- the minimap button, as LibDBIcon keeps it
     -- Before this, characters were known by first name alone, so two sharing one were one person,
     -- and orders had a different shape. Nothing saved then can be told apart now: the board, the
@@ -244,6 +252,7 @@ function ns.Changed()
       if not ok then ns.Report(err) end
     end
   end
+  if ns.Orders and ns.Orders.SettleMailed then ns.Orders.SettleMailed() end -- mats collected are no longer in the mail
   if ns.Catalog and ns.Catalog.SnapSoon then ns.Catalog.SnapSoon() end -- what's needed may have moved
   if pending then return end
   pending = true

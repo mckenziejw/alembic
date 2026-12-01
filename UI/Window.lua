@@ -4,13 +4,16 @@ local _, ns = ...
 local Window = {}
 ns.Window = Window
 
-local WIDTH, ROW, PAD = 820, 20, 14
+local WIDTH, ROW, PAD = 920, 22, 14
 local MAX_COLUMNS = 8
-local SIDE, GAP = 250, 10 -- the basket beside the menu
+local COLS = 1.12 -- the columns' widths below were drawn for smaller text: they're this much wider
+local GUIDE = 34 -- the strip under the tabs that says what a tab is for, and walks a newcomer through
+local TOP = 84 + GUIDE -- from the window's top to the list
+local SIDE, GAP = 280, 10 -- the basket beside the menu
 local DETAIL_ROWS = 6 -- rows of the list an opened consumable takes
 local DETAIL = DETAIL_ROWS * ROW
 local ORDER_ITEMS, ORDER_LINES = 8, 11 -- of an opened order: the items listed, and lines in all
-local BASKET_LINE, BASKET_LINES, BASKET_ITEMS = 18, 14, 6
+local BASKET_LINE, BASKET_LINES, BASKET_ITEMS = 20, 14, 6
 local MOST = 1000 -- of one consumable in an order
 local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
 local GREEN, RED, GREY, WHITE = { 0.4, 0.9, 0.4 }, { 1, 0.45, 0.4 }, { 0.6, 0.6, 0.6 }, { 1, 1, 1 }
@@ -21,6 +24,18 @@ local rowFrames, headers = {}, {}
 -- expanded: the consumable opened on the menu. basket: { [itemID] = how many }.
 local state = { tab = "menu", offset = 0, rows = {}, selected = nil, expanded = nil, message = nil, basket = {}, filter = "" }
 local expand -- function(item): opens a consumable on the menu, or with nil shuts the one open
+local selectTab
+
+-- The items the menu narrows to for this character's class (Data/Classes.lua): nil when none are listed.
+local function classSet()
+  local class
+  if UnitClass then _, class = UnitClass("player") end
+  local list = class and ns.ClassItems and ns.ClassItems[class]
+  if not list or #list == 0 then return nil end
+  local set = {}
+  for _, id in ipairs(list) do set[id] = true end
+  return set
+end
 
 local function num(n)
   if not n or n == 0 then return "" end
@@ -33,6 +48,9 @@ end
 --   a button   { title, width, function(row) -> message, function(row) -> whether it can be pressed }
 --              row is the selected one, or nil; without the last function a button needs a row.
 --   crafter    only alchemists see the tab (or, on a button, the button)
+--   help       what the tab is for and what to do on it, shown under the tabs
+--   icons      rows have an item: its icon goes before the first column
+-- A column may put a button on each row: action(row) -> its label (nil: none), run(row) -> message.
 
 local function matsCell(a)
   if not a.isShort then
@@ -45,7 +63,16 @@ end
 
 local function statusCell(o)
   local text = ns.Orders.StatusText(o)
-  if o.status == "claimed" then return text, next(ns.Orders.Short(o)) and RED or GREEN end
+  -- Yours, and all collected, though the alchemist's copy hasn't said it's sent yet.
+  if ns.Orders.Active(o) and ns.Orders.AllGot(o) then return "received", GREEN end
+  if o.status == "claimed" and next(ns.Orders.Short(o)) then
+    -- Yours, with everything still owed already posted: it only waits to be collected.
+    for _, crafter in ipairs(ns.Orders.Crafters(o)) do
+      if next((ns.Orders.ToSend(o, crafter))) then return text, RED end
+    end
+    return "mats in the mail", AMBER
+  end
+  if o.status == "claimed" then return text, GREEN end
   return text, o.status == "open" and WHITE or GREY
 end
 
@@ -57,12 +84,17 @@ end
 local function toMail(o)
   local crafters = ns.Orders.Crafters(o)
   if not ns.Orders.Active(o) or #crafters == 0 then return "" end
-  local parts = {}
+  local parts, posted = {}, false
   for _, crafter in ipairs(crafters) do
-    local text, n = ns.Catalog.List(ns.Orders.Short(o, crafter), 3)
+    local toSend, inMail = ns.Orders.ToSend(o, crafter)
+    local text, n = ns.Catalog.List(toSend, 3)
     if n > 0 then parts[#parts + 1] = (#crafters > 1 and (crafter .. ": ") or "") .. text end
+    if next(inMail) then posted = true end
   end
-  if #parts == 0 then return "nothing more", GREEN end
+  if #parts == 0 then
+    if posted then return "nothing more: the rest is in the mail", AMBER end
+    return "nothing more", GREEN
+  end
   return table.concat(parts, "; "), RED
 end
 
@@ -97,11 +129,44 @@ local function byStatus(orders)
   return orders
 end
 
+local SCALES = { 0.9, 1, 1.1, 1.25 } -- the window's sizes, as Settings steps through them
+
 local BOOKS = "in <name> <n> <item>     out <name> <n> <item>     gold <name> <amount>"
+
+-- Goes to where a to-do is dealt with, with its order opened.
+local function goTo(t)
+  selectTab(t.tab)
+  if t.order then
+    state.selected = t.order
+    Window.Refresh()
+  end
+end
 
 local TABS = {
   {
-    key = "menu", title = "Menu", filter = true, side = true, detail = "menu",
+    key = "todo",
+    title = function()
+      local n = ns.Todo.Count()
+      return n > 0 and string.format("To do (%d)", n) or "To do"
+    end,
+    help = "What's waiting on you. Click a line to go to it.",
+    empty = "Nothing waiting on you.",
+    columns = {
+      { "To do", nil, function(t) return t.text, t.wait and GREY or WHITE end },
+      { "", 80, function() return "" end,
+        action = function(t) return t.kind == "collect" and "Got it" or "Open" end,
+        run = function(t)
+          if t.kind ~= "collect" then return goTo(t) end
+          ns.Todo.GotIt(t.order)
+          return "Noted: you have it."
+        end },
+    },
+    rows = function() return (ns.Todo.List()) end,
+    click = function(t) goTo(t) end,
+  },
+  {
+    key = "menu", title = "Menu", filter = true, side = true, detail = "menu", icons = true,
+    help = "1. Click a consumable    2. Add to basket    3. Place order",
     placeholder = "Search the menu",
     empty = "Nothing on the menu yet. An alchemist's recipes appear here once they log in with Alembic.",
     columns = {
@@ -113,8 +178,9 @@ local TABS = {
       local wanted = {}
       for w in state.filter:lower():gmatch("%S+") do wanted[#wanted + 1] = w end
       local out = {}
+      local class = ns.Setting("classOnly") and classSet() or nil
       for _, m in ipairs(ns.Orders.Menu()) do
-        local name, all = m.name:lower(), true
+        local name, all = m.name:lower(), not class or class[m.item] == true
         for _, w in ipairs(wanted) do
           if not name:find(w, 1, true) then all = false end
         end
@@ -126,30 +192,54 @@ local TABS = {
     click = function(m)
       expand(state.expanded ~= m.item and m.item or nil)
     end,
-    status = function() return "Click a consumable to see what it is and choose how many." end,
+    status = function()
+      if ns.Setting("classOnly") and classSet() then return "Showing your class's consumables." end
+      return "Click a consumable to see what it is and choose how many."
+    end,
     buttons = {
       { "Place order", 110, function()
         local order, why = ns.Orders.Place(state.basket)
         if not order then return "Not ordered: " .. why end
         state.basket = {}
+        state.tourPlaced = true
         expand(nil)
-        return "Ordered. Once an alchemist picks it up, My orders shows who to mail the mats to."
+        return "Ordered. My orders will show who to mail the mats to."
       end, function() return next(state.basket) ~= nil end },
       { "Empty basket", 110, function()
         state.basket = {}
         expand(nil)
       end, function() return next(state.basket) ~= nil end },
+      -- Only once the class has consumables listed for it.
+      { function() return ns.Setting("classOnly") and "Show everything" or "For my class" end, 120, function()
+        ns.SetSetting("classOnly", not ns.Setting("classOnly"))
+        state.offset = 0
+        expand(nil)
+      end, function() return true end, show = function() return classSet() ~= nil end },
     },
   },
   {
     key = "orders", title = "My orders", detail = "order",
+    help = "Mail the mats listed to your alchemist. Your consumables come back by mail.",
     empty = "You haven't ordered anything. Pick what you want on the Menu.",
     columns = {
       { "Order", nil, function(o) return ns.Orders.ItemsText(o, 3) end },
       { "Status", 160, statusCell },
-      { "Alchemist", 100, alchemists },
+      { "Alchemist", 110, alchemists },
       { "Mats to mail", 250, toMail },
-      { "Placed", 70, placed },
+      -- Asks twice: it can't be undone.
+      { "", 70, function() return "" end,
+        action = function(o)
+          if ns.Orders.Active(o) then return state.confirm == o.id and "Sure?" or "Cancel" end
+        end,
+        run = function(o)
+          if state.confirm ~= o.id then
+            state.confirm = o.id
+            return "Press again to cancel this order."
+          end
+          state.confirm = nil
+          local ok, why = ns.Orders.Cancel(o.id)
+          return ok and "Cancelled." or ("Not cancelled: " .. why)
+        end },
     },
     status = function() return "Click an order to see who is making what, and what to mail to whom." end,
     rows = function()
@@ -164,6 +254,11 @@ local TABS = {
   },
   {
     key = "board", title = "Board", detail = "order",
+    help = function()
+      return ns.Orders.IsCrafter()
+        and "Click an order, then pick up what you'll make."
+        or "Every open order in the guild."
+    end,
     empty = "The board is clear: nothing waiting, nothing being made.",
     columns = {
       { "Raider", 120, function(o) return o.who end },
@@ -193,7 +288,8 @@ local TABS = {
     },
   },
   {
-    key = "craft", title = "Craft", crafter = true,
+    key = "craft", title = "Craft", crafter = true, icons = true,
+    help = "What to make. Craft next makes the next one you have mats for.",
     empty = "Nothing to make: no orders picked up, and your kit is stocked.",
     columns = {
       { "Consumable", nil, function(c) return c.name end },
@@ -233,7 +329,8 @@ local TABS = {
     shop = true,
   },
   {
-    key = "mats", title = "Mats", crafter = true,
+    key = "mats", title = "Mats", crafter = true, icons = true,
+    help = "The mats your crafts need, and what's missing.",
     empty = "No mats needed.",
     columns = {
       { "Reagent", nil, function(m) return m.name .. (m.buy and "  (to buy)" or "") end },
@@ -258,7 +355,8 @@ local TABS = {
     shop = true,
   },
   {
-    key = "stock", title = "Stock", crafter = true, filter = true,
+    key = "stock", title = "Stock", crafter = true, filter = true, icons = true,
+    help = "What you and your banks hold.",
     placeholder = "Search your stock",
     empty = "You hold nothing alchemy uses or makes.",
     columns = {
@@ -315,7 +413,8 @@ local TABS = {
   },
   {
     -- For a character you named as a bank: what it holds that your alchemists are short of.
-    key = "send", title = "Send", show = function() return ns.Db().banks[ns.Me()] == true end,
+    key = "send", title = "Send", show = function() return ns.Db().banks[ns.Me()] == true end, icons = true,
+    help = "Mats your alchemists are short of. Post them the last column.",
     empty = "Nothing you hold is needed by your alchemists right now.",
     columns = {
       { "Item", nil, function(s) return s.name end },
@@ -332,7 +431,8 @@ local TABS = {
     end,
   },
   {
-    key = "kit", title = "My kit", crafter = true,
+    key = "kit", title = "My kit", crafter = true, icons = true,
+    help = "What you use each raid. It's added to your crafting.",
     placeholder = "<n> <item> a raid     e.g.  2 flask of supreme power     (0 <item> removes it)",
     empty = "Your own consumables: type what you use a raid below, e.g.  2 flask of supreme power",
     columns = {
@@ -357,6 +457,7 @@ local TABS = {
   },
   {
     key = "accounts", title = "Accounts", crafter = true,
+    help = "Each raider's deliveries, mats and coin.",
     placeholder = BOOKS,
     empty = "Nobody in your books yet. Pick an order up on the Board: mail and trades with whoever placed it are recorded.",
     columns = {
@@ -406,6 +507,7 @@ local TABS = {
   },
   {
     key = "log", title = "Log", crafter = true,
+    help = "Everything recorded, newest first.",
     placeholder = BOOKS,
     empty = "Nothing recorded yet.",
     columns = {
@@ -439,14 +541,16 @@ local TABS = {
   {
     -- What the slash commands set, for those who'd rather click: /alem help lists the same.
     key = "settings", title = "Settings",
+    help = "The button on each line changes it.",
     placeholder = function()
       return ns.Orders.IsCrafter() and "bank <name>     alias <alt> = <main>     track <name>" or nil
     end,
     empty = "",
     columns = {
       { "Setting", 150, function(r) return r.label end },
-      { "Now", 230, function(r) return r.value, r.colour end },
+      { "Now", 200, function(r) return r.value, r.colour end },
       { "", nil, function(r) return r.note, GREY end },
+      { "", 80, function() return "" end, action = function(r) return r.act end, run = function(r) return r.run() end },
     },
     rows = function()
       local out = {}
@@ -455,42 +559,62 @@ local TABS = {
         r.key, r.label, r.value, r.note = key, label, value, note
         out[#out + 1] = r
       end
-      local function onOff(on) return on and "on" or "off", on and GREEN or GREY end
-      local value, colour = onOff(ns.Setting("announce"))
-      row("announce", "Chat lines", value, "news of orders, and each mail or trade recorded", {
-        colour = colour,
-        toggle = function()
-          ns.SetSetting("announce", not ns.Setting("announce"))
-          return "chat lines " .. (ns.Setting("announce") and "on" or "off")
+      -- A setting that is on or off, and what to say when it's changed.
+      local function onOff(key, label, note, said, get, set)
+        get = get or function() return ns.Setting(key) end
+        set = set or function(on) ns.SetSetting(key, on) end
+        local on = get() and true or false
+        row(key, label, on and "on" or "off", note, {
+          colour = on and GREEN or GREY, act = on and "Turn off" or "Turn on",
+          run = function()
+            set(not on)
+            return said .. " " .. (on and "off" or "on")
+          end,
+        })
+      end
+      onOff("toasts", "On-screen notices", "news of your orders, on screen", "on-screen notices")
+      onOff("remind", "Reminders", "of mats you owe, every half hour as well as at login", "reminders")
+      onOff("announce", "Chat lines", "news of orders, and each mail or trade recorded", "chat lines")
+      onOff("minimap", "Minimap button", "click it to open Alembic; drag it round the minimap", "minimap button", ns.Minimap.IsShown, ns.Minimap.SetShown)
+      local scale = ns.Setting("scale")
+      row("scale", "Window size", string.format("%d%%", math.floor(scale * 100 + 0.5)), "", {
+        act = "Change",
+        run = function()
+          local nextScale = SCALES[1]
+          for i, v in ipairs(SCALES) do
+            if math.abs(v - scale) < 0.01 then nextScale = SCALES[i % #SCALES + 1] end
+          end
+          ns.SetSetting("scale", nextScale)
+          return string.format("window size %d%%", math.floor(nextScale * 100 + 0.5))
         end,
       })
-      value, colour = onOff(ns.Minimap.IsShown())
-      row("minimap", "Minimap button", value, "click it to open Alembic; drag it round the minimap", {
-        colour = colour,
-        toggle = function()
-          ns.Minimap.SetShown(not ns.Minimap.IsShown())
-          return "minimap button " .. (ns.Minimap.IsShown() and "shown" or "hidden")
-        end,
+      row("tour", "Walkthrough", ns.Setting("toured") and "seen" or "not seen", "how to order, step by step", {
+        act = "Start", run = function() return Window.StartTour() end,
       })
       local names = ns.Orders.CrafterList()
       row("crafters", "Guild's crafters", names and table.concat(names, ", ") or "every alchemist",
         names and "named in the guild information" or "none named. In the guild information:  Alchemists: Firstname Lastname, ...")
       row("version", "Version", ns.Comm.Version() or "from source", "you're told in chat when a guildmate has a newer one")
       if ns.Orders.IsCrafter() then
-        local function list(kind, label, map, note)
+        local function list(kind, label, map, note, remove)
           local sorted = {}
           for name in pairs(map) do sorted[#sorted + 1] = name end
           table.sort(sorted)
           for _, name in ipairs(sorted) do
-            row(kind .. "." .. name, label, name, note(name, map[name]), { remove = function() return kind, name end })
+            row(kind .. "." .. name, label, name, note(name, map[name]), { act = "Remove", run = function() return remove(name) end })
           end
         end
         list("bank", "Bank", ns.Db().banks, function(name)
           local stock = ns.Db().stock[name]
           return stock and ("counts as your stock, as of " .. ns.Ago(ns.Now() - stock.at)) or "not seen with Alembic yet"
+        end, function(name) return select(2, ns.Commands.Bank(name)) end)
+        list("alias", "Alt", ns.Db().alias, function(_, main) return "mail and orders count as " .. main .. "'s" end,
+          function(name) return select(2, ns.Commands.Alias(name)) end)
+        list("track", "Tracked", ns.Db().tracked, function() return "a ledger kept without an order" end, function(name)
+          ns.Db().tracked[name] = nil
+          ns.Changed()
+          return "no longer keeping a ledger for " .. name
         end)
-        list("alias", "Alt", ns.Db().alias, function(_, main) return "mail and orders count as " .. main .. "'s" end)
-        list("track", "Tracked", ns.Db().tracked, function() return "a ledger kept without an order" end)
       end
       return out
     end,
@@ -498,15 +622,6 @@ local TABS = {
       { "Sync now", 90, function()
         return select(2, ns.Commands.Sync()) .. " for anything your board is missing"
       end, function() return true end },
-      { "On / off", 80, function(r) return r.toggle() end, function(r) return r ~= nil and r.toggle ~= nil end, keep = true },
-      { "Remove", 80, function(r)
-        local kind, name = r.remove()
-        if kind == "bank" then return select(2, ns.Commands.Bank(name)) end
-        if kind == "alias" then return select(2, ns.Commands.Alias(name)) end
-        ns.Db().tracked[name] = nil
-        ns.Changed()
-        return "no longer keeping a ledger for " .. name
-      end, function(r) return r ~= nil and r.remove ~= nil end },
     },
   },
 }
@@ -554,7 +669,9 @@ local function showTooltip(self, row)
     if ns.Orders.Active(row) then
       for _, crafter in ipairs(ns.Orders.Crafters(row)) do
         local short = ns.Orders.Short(row, crafter)
-        itemLines("Still to mail " .. crafter, short, 1, 0.45, 0.4)
+        local toSend, inMail = ns.Orders.ToSend(row, crafter)
+        itemLines("Still to mail " .. crafter, toSend, 1, 0.45, 0.4)
+        itemLines("In the mail to " .. crafter, inMail, 1, 0.8, 0.3)
         if not next(short) then GameTooltip:AddLine(crafter .. " has all the mats.", 0.4, 0.9, 0.4) end
       end
       if next(ns.Orders.ItemsOf(row, nil)) then
@@ -713,12 +830,15 @@ local function orderLines(o)
   local show = #items > ORDER_ITEMS and ORDER_ITEMS - 1 or #items
   for i = 1, show do
     local it = items[i]
-    local maker, sent = o.makers[it.item], o.sent[it.item] or 0
+    local maker, sent, got = o.makers[it.item], o.sent[it.item] or 0, ns.Orders.Got(o, it.item)
     local line = { item = it.item, left = it.n .. " " .. it.name }
     if sent >= it.n then
       line.right, line.colour = "sent by " .. (maker == me and "you" or maker or "?"), GREEN
+    elseif got >= it.n then
+      line.right, line.colour = "received from " .. (maker or "?"), GREEN
     elseif maker then
-      line.right = (maker == me and "you" or maker) .. (sent > 0 and string.format(", %d sent", sent) or "")
+      line.right = (maker == me and "you" or maker)
+        .. (got > sent and string.format(", %d received", got) or sent > 0 and string.format(", %d sent", sent) or "")
       line.colour = WHITE
       if active and crafter and maker == me then line.action = "Put back" end
     else
@@ -738,10 +858,16 @@ local function orderLines(o)
       if (o.sent[item] or 0) < n then unfinished = true end
     end
     if unfinished then
-      local text, n = ns.Catalog.List(ns.Orders.Short(o, name))
+      local toSend, inMail = ns.Orders.ToSend(o, name)
+      local text, n = ns.Catalog.List(toSend)
+      local posted, some = ns.Catalog.List(inMail)
       if n > 0 then
         lines[#lines + 1] = { left = (name == me and (o.who .. " has still to mail you: ") or ("Still to mail " .. name .. ": ")) .. text, colour = RED }
-      else
+      end
+      if some > 0 and #lines < ORDER_LINES then
+        lines[#lines + 1] = { left = "In the mail to " .. name .. ", until they collect it: " .. posted, colour = AMBER }
+      end
+      if n == 0 and some == 0 then
         lines[#lines + 1] = { left = (name == me and "You have" or (name .. " has")) .. " all the mats.", colour = GREEN }
       end
     end
@@ -777,7 +903,7 @@ local function showOrder(o, y)
       l.left:SetText(line.left)
       l.left:ClearAllPoints()
       l.left:SetPoint("LEFT", l, "LEFT", line.item and 22 or 0, 0)
-      l.left:SetPoint("RIGHT", l, "RIGHT", line.item and -262 or -4, 0)
+      l.left:SetPoint("RIGHT", l, "RIGHT", line.item and -292 or -4, 0)
       l.right:SetText(line.right or "")
       l.right:SetTextColor(colour[1], colour[2], colour[3])
       if line.item then l.left:SetTextColor(1, 1, 1) else l.left:SetTextColor(colour[1], colour[2], colour[3]) end
@@ -873,13 +999,14 @@ local function layoutColumns(t)
   local listWidth = WIDTH - 2 * PAD - (t.side and SIDE + GAP or 0)
   frame.list:SetWidth(listWidth)
   local fixed = 0
-  for _, col in ipairs(t.columns) do fixed = fixed + (col[2] or 0) end
+  local function wide(col) return col[2] and math.floor(col[2] * COLS + 0.5) end
+  for _, col in ipairs(t.columns) do fixed = fixed + (wide(col) or 0) end
   local x = 0
   for i = 1, MAX_COLUMNS do
     local col = t.columns[i]
     local h = headers[i]
     if col then
-      local width = col[2] or math.max(120, listWidth - fixed)
+      local width = wide(col) or math.max(120, listWidth - fixed)
       col.x, col.width = x, width
       h:ClearAllPoints()
       h:SetPoint("BOTTOMLEFT", frame.list, "TOPLEFT", x, 2)
@@ -894,6 +1021,92 @@ local function layoutColumns(t)
   end
 end
 
+-- The walkthrough -----------------------------------------------------------------------------------
+-- The steps of ordering, one at a time in the strip under the tabs. A step is passed by doing
+-- what it says (done) or by pressing Next; Skip ends it. Seen once, unless asked for on Settings.
+
+local function tourSteps()
+  local steps = {
+    { tab = "menu", text = "Click a consumable.",
+      done = function() return state.expanded ~= nil or next(state.basket) ~= nil end },
+    { tab = "menu", text = "Choose how many, then Add to basket.",
+      done = function() return next(state.basket) ~= nil end },
+    { tab = "menu", text = "Press Place order, bottom right.",
+      done = function() return state.tourPlaced == true end },
+    { tab = "orders", text = "When an alchemist picks it up, mail them the mats listed here." },
+    { tab = "todo", text = "To do shows what's waiting on you. That's it." },
+  }
+  if ns.Orders.IsCrafter() then
+    steps[#steps + 1] = { tab = "board", text = "Alchemists: open an order here and pick up what you'll make." }
+    steps[#steps + 1] = { tab = "craft", text = "Craft it here, then mail it to the raider." }
+  end
+  return steps
+end
+
+-- Moves the walkthrough to a step, and the window to that step's tab; past the last, ends it.
+local function tourGo(i)
+  local steps = tourSteps()
+  if not i or i > #steps then
+    state.tour, state.tourPlaced = nil, nil
+    ns.Db().settings.toured = true
+    return
+  end
+  state.tour = i
+  if steps[i].tab ~= state.tab then
+    state.tab, state.offset, state.selected, state.message, state.filter, state.confirm = steps[i].tab, 0, nil, nil, "", nil
+    expand(nil)
+    if frame then frame.entry:SetText("") end
+  end
+end
+
+-- Passes the steps already done. Returns whether that changed the tab.
+local function tourCheck()
+  if not state.tour then return false end
+  local was, steps = state.tab, tourSteps()
+  for _ = 1, #steps do
+    local step = state.tour and steps[state.tour]
+    if not (step and step.done and step.done()) then break end
+    tourGo(state.tour + 1)
+  end
+  return state.tab ~= was
+end
+
+function Window.StartTour()
+  state.tour, state.tourPlaced = nil, nil
+  tourGo(1)
+  return "Follow the steps under the tabs."
+end
+
+-- The walkthrough's step on show and how many there are; nil when it isn't running.
+function Window.Tour()
+  if state.tour then return state.tour, #tourSteps() end
+end
+
+-- The strip under the tabs: the walkthrough's step, else what this tab is for.
+local function drawGuide(t)
+  local g = frame.guide
+  local touring = state.tour ~= nil
+  if touring then
+    local steps = tourSteps()
+    g.text:SetText(string.format("Step %d of %d:  %s", state.tour, #steps, steps[state.tour].text))
+    g.next:SetText(state.tour == #steps and "Done" or "Next")
+    g.skip:SetShown(state.tour < #steps)
+  else
+    local help = t.help
+    if type(help) == "function" then help = help() end
+    g.text:SetText(help or "")
+    g.skip:Hide()
+  end
+  -- Hard to miss: large, in the accent colour, and on a tinted band while the walkthrough runs.
+  local r, gr, b = ns.Skin.Accent()
+  g.text:SetTextColor(r, gr, b)
+  g.bg:SetColorTexture(r, gr, b, touring and 0.18 or 0.06)
+  g.next:SetShown(touring)
+  g.text:ClearAllPoints()
+  g.text:SetPoint("TOPLEFT", g, "TOPLEFT", 8, -3)
+  g.text:SetPoint("BOTTOMRIGHT", g, "BOTTOMRIGHT", touring and -170 or -8, 3)
+end
+
 -- Scrolls so a row and the `extra` rows opened under it all show.
 local function reveal(key, extra)
   local fit = ns.Setting("rows") - extra
@@ -905,8 +1118,10 @@ local function reveal(key, extra)
 end
 
 local function draw()
+  if tourCheck() then return Window.Refresh() end
   local t = tab()
   local count = ns.Setting("rows")
+  drawGuide(t)
   -- An opened row takes the room of several: that many fewer fit, and the list scrolls that much further.
   local opened, openKey = nil, t.detail == "menu" and state.expanded or t.detail == "order" and state.selected
   if openKey then
@@ -932,13 +1147,26 @@ local function draw()
         if t.detail == "menu" then showDetail(data, y) else showOrder(data, y) end
         y, detailed = y + extra * ROW, t.detail
       end
+      local iconed = t.icons and data.item ~= nil
+      row.icon:SetShown(iconed and true or false)
+      if iconed then row.icon:SetTexture(itemIcon(data.item)) end
+      local acting = nil
       for c = 1, MAX_COLUMNS do
         local col, cell = t.columns[c], row.cells[c]
         if col then
           local text, colour = col[3](data)
+          local indent = c == 1 and iconed and ROW or 0
+          local title = col.action and col.action(data)
+          if title then
+            acting = col
+            row.act:SetText(title)
+            row.act:SetWidth(col.width - 8)
+            row.act:ClearAllPoints()
+            row.act:SetPoint("RIGHT", row, "LEFT", col.x + col.width - 2, 0)
+          end
           cell:ClearAllPoints()
-          cell:SetPoint("LEFT", row, "LEFT", col.x + 2, 0)
-          cell:SetWidth(col.width - 6)
+          cell:SetPoint("LEFT", row, "LEFT", col.x + 2 + indent, 0)
+          cell:SetWidth(col.width - 6 - indent)
           cell:SetJustifyH(c == 1 and "LEFT" or (col[2] and "RIGHT" or "LEFT"))
           cell:SetText(text or "")
           colour = colour or WHITE
@@ -948,6 +1176,8 @@ local function draw()
           cell:Hide()
         end
       end
+      row.act.col = acting
+      row.act:SetShown(acting ~= nil)
       row.selected:SetShown(keyOf(data) == state.selected or data == opened)
       row:Show()
     else
@@ -976,6 +1206,8 @@ end
 
 function Window.Refresh()
   if not (frame and frame:IsShown()) then return end
+  tourCheck()
+  frame:SetScale(ns.Setting("scale"))
   local t = tab()
   -- Before anything that reads the tab's data: a panel left up would cover the next tab.
   frame.basket:SetShown(t.side == true)
@@ -990,8 +1222,10 @@ function Window.Refresh()
     if visible(other) then showing = showing + 1 end
   end
   -- An alchemist who is also a bank has every tab: they narrow to fit.
-  local tabWidth = math.min(84, math.floor((WIDTH - 2 * PAD - 4 * (showing - 1)) / showing))
+  local tabWidth = math.min(96, math.floor((WIDTH - 2 * PAD - 4 * (showing - 1)) / showing))
   for i, b in ipairs(frame.tabs) do
+    local title = TABS[i].title
+    b:SetText(type(title) == "function" and title() or title)
     markSelected(b, b.key == t.key)
     b:SetShown(visible(TABS[i]))
     b:SetWidth(tabWidth)
@@ -1010,10 +1244,10 @@ function Window.Refresh()
   end
   local crafter = ns.Orders.IsCrafter()
   for _, spec in ipairs(t.buttons or {}) do
-    if crafter or not spec.crafter then
+    if (crafter or not spec.crafter) and (not spec.show or spec.show()) then
       local b = frame.actions[#shown + 1]
       b.spec = spec
-      b:SetText(spec[1])
+      b:SetText(type(spec[1]) == "function" and spec[1]() or spec[1])
       b:SetWidth(spec[2])
       b:Show()
       table.insert(shown, 1, b) -- the first named sits leftmost
@@ -1049,9 +1283,9 @@ function expand(item)
   reveal(item, DETAIL_ROWS)
 end
 
-local function selectTab(key)
+function selectTab(key)
   state.tab, state.offset, state.selected, state.message, state.filter = key, 0, nil, nil, ""
-  state.forgetting = nil
+  state.forgetting, state.confirm = nil, nil
   expand(nil)
   if frame then frame.entry:SetText("") end
   Window.Refresh()
@@ -1086,14 +1320,28 @@ local function newRow(i)
   row.selected:Hide()
   row.cells = {}
   for c = 1, MAX_COLUMNS do
-    row.cells[c] = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.cells[c] = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     row.cells[c]:SetWordWrap(false)
     ns.Skin.Apply("Font", row.cells[c])
   end
+  row.icon = row:CreateTexture(nil, "ARTWORK")
+  row.icon:SetSize(ROW - 4, ROW - 4)
+  row.icon:SetPoint("LEFT", 1, 0)
+  row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+  row.icon:Hide()
+  -- A button of the row's own, for a column that has one (draw places it).
+  row.act = button(row, "", 70, function(self)
+    if not (row.data and self.col) then return end
+    state.message = self.col.run(row.data)
+    ns.Ledger.Invalidate()
+    Window.Refresh()
+  end)
+  row.act:SetHeight(ROW - 2)
+  row.act:Hide()
   row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   row:SetScript("OnClick", function(self, mouse)
     if not self.data then return end
-    state.message = nil
+    state.message, state.confirm = nil, nil
     local t = tab()
     if t.click then
       t.click(self.data, mouse)
@@ -1112,7 +1360,7 @@ local function newRow(i)
 end
 
 local function label(parent, template, justify)
-  local fs = parent:CreateFontString(nil, "OVERLAY", template or "GameFontHighlightSmall")
+  local fs = parent:CreateFontString(nil, "OVERLAY", template or "GameFontHighlight")
   fs:SetJustifyH(justify or "LEFT")
   fs:SetWordWrap(false)
   return fs
@@ -1150,14 +1398,14 @@ local function createDetail()
   d.makers:SetPoint("RIGHT", d, "RIGHT", -10, 0)
   d.makers:SetTextColor(GREY[1], GREY[2], GREY[3])
   d.effect = label(d)
-  d.effect:SetPoint("TOPLEFT", d, "TOPLEFT", 12, -50)
+  d.effect:SetPoint("TOPLEFT", d, "TOPLEFT", 12, -52)
   d.effect:SetPoint("RIGHT", d, "RIGHT", -10, 0)
-  d.effect:SetHeight(24)
+  d.effect:SetHeight(28)
   d.effect:SetWordWrap(true)
   d.effect:SetJustifyV("TOP")
   d.effect:SetTextColor(0.4, 0.9, 0.4)
   d.mats = label(d)
-  d.mats:SetPoint("TOPLEFT", d, "TOPLEFT", 12, -76)
+  d.mats:SetPoint("TOPLEFT", d, "TOPLEFT", 12, -84)
   d.mats:SetPoint("RIGHT", d, "RIGHT", -10, 0)
 
   d.howMany = label(d)
@@ -1242,9 +1490,9 @@ local function createOrder()
     end)
     l.act:SetHeight(ROW - 2)
     l.act:SetPoint("RIGHT", 0, 0)
-    l.right = label(l, "GameFontHighlightSmall", "RIGHT")
+    l.right = label(l, "GameFontHighlight", "RIGHT")
     l.right:SetPoint("RIGHT", l, "RIGHT", -88, 0)
-    l.right:SetWidth(170)
+    l.right:SetWidth(200)
     l.left = label(l)
     l.left:SetPoint("LEFT", 22, 0)
     l.left:SetPoint("RIGHT", l, "RIGHT", -10, 0)
@@ -1259,14 +1507,14 @@ end
 local function createBasket(height)
   local b = CreateFrame("Frame", nil, frame)
   b:SetSize(SIDE, height)
-  b:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -PAD, -74)
+  b:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -PAD, -(TOP - 16))
   local bg = b:CreateTexture(nil, "BACKGROUND")
   bg:SetAllPoints()
   bg:SetColorTexture(1, 1, 1, 0.04)
   b.title = label(b, "GameFontNormal")
   b.title:SetPoint("TOPLEFT", 8, -7)
   b.title:SetText("Your basket")
-  b.count = label(b, "GameFontHighlightSmall", "RIGHT")
+  b.count = label(b, "GameFontHighlight", "RIGHT")
   b.count:SetPoint("TOPRIGHT", -8, -9)
   b.count:SetTextColor(GREY[1], GREY[2], GREY[3])
   b.lines = {}
@@ -1286,7 +1534,7 @@ local function createBasket(height)
     l.drop = CreateFrame("Button", nil, l)
     l.drop:SetSize(BASKET_LINE - 2, BASKET_LINE - 2)
     l.drop:SetPoint("RIGHT", 0, 0)
-    l.drop.text = label(l.drop, "GameFontHighlightSmall", "CENTER")
+    l.drop.text = label(l.drop, "GameFontHighlight", "CENTER")
     l.drop.text:SetAllPoints()
     l.drop.text:SetText("x")
     l.drop.text:SetTextColor(RED[1], RED[2], RED[3])
@@ -1296,7 +1544,7 @@ local function createBasket(height)
       if state.expanded == l.item then expand(nil) end
       Window.Refresh()
     end)
-    l.right = label(l, "GameFontHighlightSmall", "RIGHT")
+    l.right = label(l, "GameFontHighlight", "RIGHT")
     l.right:SetPoint("RIGHT", l.drop, "LEFT", -4, 0)
     l.left = label(l)
     -- Click a line to open it on the menu and change how many.
@@ -1319,7 +1567,7 @@ local function createBasket(height)
   b.note = label(b)
   b.note:SetPoint("BOTTOMLEFT", 8, 6)
   b.note:SetPoint("BOTTOMRIGHT", -8, 6)
-  b.note:SetHeight(40)
+  b.note:SetHeight(46)
   b.note:SetWordWrap(true)
   b.note:SetJustifyV("BOTTOM")
   b:Hide()
@@ -1339,7 +1587,8 @@ end
 local function create()
   local count = ns.Setting("rows")
   frame = CreateFrame("Frame", "AlembicFrame", UIParent, "BackdropTemplate")
-  frame:SetSize(WIDTH, 150 + count * ROW)
+  frame:SetSize(WIDTH, TOP + 60 + count * ROW)
+  frame:SetScale(ns.Setting("scale"))
   frame:SetPoint("CENTER")
   frame:SetFrameStrata("HIGH")
   frame:SetBackdrop({
@@ -1369,13 +1618,36 @@ local function create()
 
   frame.tabs = {}
   for i, t in ipairs(TABS) do
-    local b = button(frame, t.title, 84, function() selectTab(t.key) end)
+    local b = button(frame, type(t.title) == "function" and t.title() or t.title, 84, function() selectTab(t.key) end)
     b.key = t.key
     frame.tabs[i] = b
   end
 
+  -- Under the tabs: what this tab is for, or the walkthrough's step with its buttons.
+  local g = CreateFrame("Frame", nil, frame)
+  g:SetPoint("TOPLEFT", PAD, -66)
+  g:SetPoint("TOPRIGHT", -PAD, -66)
+  g:SetHeight(GUIDE)
+  g.bg = g:CreateTexture(nil, "BACKGROUND")
+  g.bg:SetAllPoints()
+  g.text = g:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  g.text:SetJustifyH("LEFT")
+  g.text:SetJustifyV("MIDDLE")
+  g.text:SetWordWrap(true)
+  g.next = button(g, "Next", 70, function()
+    tourGo(state.tour and state.tour + 1)
+    Window.Refresh()
+  end)
+  g.next:SetPoint("RIGHT", -8, 0)
+  g.skip = button(g, "Skip", 70, function()
+    tourGo(nil)
+    Window.Refresh()
+  end)
+  g.skip:SetPoint("RIGHT", g.next, "LEFT", -6, 0)
+  frame.guide = g
+
   frame.list = CreateFrame("Frame", nil, frame)
-  frame.list:SetPoint("TOPLEFT", PAD, -90)
+  frame.list:SetPoint("TOPLEFT", PAD, -TOP)
   frame.list:SetSize(WIDTH - 2 * PAD, count * ROW)
   frame.list:EnableMouseWheel(true)
   frame.list:SetScript("OnMouseWheel", function(_, delta)
@@ -1383,7 +1655,7 @@ local function create()
     draw()
   end)
   for i = 1, MAX_COLUMNS do
-    headers[i] = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    headers[i] = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     headers[i]:SetWordWrap(false)
   end
   for i = 1, count do rowFrames[i] = newRow(i) end
@@ -1391,7 +1663,7 @@ local function create()
   frame.order = createOrder()
   frame.basket = createBasket(count * ROW + 16)
 
-  frame.hint = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  frame.hint = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   frame.hint:SetPoint("TOPLEFT", frame.list, "BOTTOMLEFT", 2, -6)
   frame.hint:SetPoint("RIGHT", frame, "RIGHT", -PAD, 0)
   frame.hint:SetJustifyH("LEFT")
@@ -1404,7 +1676,7 @@ local function create()
   frame.entry:SetWidth(WIDTH - 2 * PAD - 380)
   frame.entry:SetAutoFocus(false)
   frame.entry:SetMaxLetters(200)
-  frame.entry.placeholder = frame.entry:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  frame.entry.placeholder = frame.entry:CreateFontString(nil, "OVERLAY", "GameFontDisable")
   frame.entry.placeholder:SetPoint("LEFT", 2, 0)
   frame.entry:SetScript("OnTextChanged", function(self)
     local text = self:GetText() or ""
@@ -1451,7 +1723,7 @@ local function create()
   local function raids(by)
     return function() ns.SetSetting("raids", math.max(1, math.min(20, ns.Setting("raids") + by))) end
   end
-  frame.raidCount = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  frame.raidCount = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   -- In the foot, left of the tab's buttons (Refresh places the "+"): the tabs can fill the top.
   frame.raidMore = button(frame, "+", 24, raids(1))
   frame.raidLess = button(frame, "-", 24, raids(-1))
@@ -1466,6 +1738,9 @@ local function create()
     ns.Skin.Apply("Font", frame.entry.placeholder)
     for _, b in ipairs(frame.tabs) do ns.Skin.Apply("Tab", b) end
     for _, b in ipairs(frame.actions) do ns.Skin.Apply("Button", b) end
+    ns.Skin.Apply("Button", frame.guide.next)
+    ns.Skin.Apply("Button", frame.guide.skip)
+    ns.Skin.Apply("Font", frame.guide.text)
     local d, basket = frame.detail, frame.basket
     for _, b in ipairs({ frame.shop, frame.raidLess, frame.raidMore, d.less, d.more, d.add, d.remove }) do ns.Skin.Apply("Button", b) end
     ns.Skin.Apply("EditBox", d.qty)
@@ -1487,6 +1762,7 @@ local function create()
     for _, h in ipairs(headers) do ns.Skin.Apply("Font", h) end
     for _, row in ipairs(rowFrames) do
       for _, c in ipairs(row.cells) do ns.Skin.Apply("Font", c) end
+      ns.Skin.Apply("Button", row.act)
     end
     if frame:IsShown() then Window.Refresh() end
   end)
@@ -1496,16 +1772,37 @@ function Window.IsShown()
   return frame ~= nil and frame:IsShown()
 end
 
+-- The first time the window opens: someone who has never ordered is walked through it; anyone
+-- with something waiting on them lands on To do.
+local function first(asked)
+  create()
+  if asked then return end -- opened for a tab by name: the walkthrough waits for a plain opening
+  local mine = false
+  for _, o in pairs(ns.Db().orders) do
+    if ns.IsMine(o.who) then mine = true end
+  end
+  if not ns.Setting("toured") and not mine then
+    tourGo(1)
+  elseif ns.Todo.Count() > 0 then
+    state.tab = "todo"
+  end
+end
+
 function Window.Toggle()
-  if not frame then create() end
+  if not frame then first() end
   frame:SetShown(not frame:IsShown())
 end
 
 -- Opens the window on a tab.
 function Window.Open(key)
-  if not frame then create() end
+  if not frame then first(true) end
   frame:Show()
   selectTab(key)
+end
+
+-- For tests: the strip under the tabs.
+function Window.GuideText()
+  return frame and frame.guide.text:GetText()
 end
 
 -- For tests: the rows on show, as text.

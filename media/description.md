@@ -17,7 +17,8 @@ Type `/alem` to open it.
 - **A menu that's always right.** It lists only what an alchemist in your guild can make, and who makes it.
 - **Order in a few clicks.** Open a consumable to see what it does and the mats for the amount you want, add it to your basket, and place the order.
 - **Know exactly what to mail.** Each order shows the mats still owed and who to send them to.
-- **Stay in the loop.** Chat tells you when your order is picked up, when the alchemist has all the mats, and when it's on its way.
+- **Stay in the loop.** A notice on screen and a chat line tell you when your order is picked up, when the alchemist has all the mats, and when it's on its way. You're reminded of mats you still owe at login, and every half hour if you turn that on.
+- **Never lost.** A To do tab lists what's waiting on you, and a walkthrough shows a newcomer the steps of ordering.
 
 ## For alchemists
 

@@ -7,23 +7,38 @@ the order. The minimap button or `/alem` opens it.
 
 ## For everyone
 
+The first time the window opens, a walkthrough takes you through ordering, a step at a time, in
+the strip under the tabs; **Skip** ends it and Settings starts it again. After that the strip says
+what the tab you're on is for.
+
+- **To do**: what's waiting on you, most pressing first: mats to mail and to whom, an order that's
+  been sent and is in your mailbox (**Got it** once you have it), and for alchemists orders to
+  pick up, craft and send. In grey, what you're only waiting for. Click a line to go where it's
+  dealt with. The tab and the minimap button's tooltip count what's waiting.
 - **Menu**: every consumable an alchemist in the guild can make and who makes it. Click one to open
   it: its icon (point at it for the game's tooltip), what it does, and the mats for however many
   you type. **Add to basket** puts that many in. The basket sits beside the menu: what's in it,
   the mats you'll mail in all, and who can make it. Click a basket line to change how many, the
   **x** to take it out, then **Place order**. The box searches the menu.
 - **My orders**: each order's status, who picked it up, and the mats still to mail. Click an order
-  to open it: each item with the alchemist making it, and what to mail to each of them. Chat tells
-  you when something is picked up, when an alchemist has all their mats, and when the order has
-  been sent. **Cancel order** calls it off.
+  to open it: each item with the alchemist making it, and what to mail to each of them. A notice on
+  screen and a chat line tell you when something is picked up, when an alchemist has all their
+  mats, and when the order has been sent; click the notice to clear it. Every half hour a notice
+  says who you still owe mats, though not in combat, a raid or a dungeon. **Cancel** on an order's line calls it off (it asks twice), as does **Cancel
+  order** at the foot.
+  Mats count as received when the alchemist collects them from their mailbox. Until then, what
+  you've posted shows as in the mail, apart from what's still to send. Only your own copy knows that.
+  Likewise, consumables you collect from your alchemist show as received at once, though the
+  order reads as sent only when the alchemist's copy has told yours.
 - **Board**: every order waiting or being made, and who has it. Click one to open it.
 
 An order can be shared between alchemists, each making some of it; you then mail each of them the
 mats for their part. Hold your mats for an item until an alchemist has picked it up: then you know
 who to mail.
 
-- **Settings**: chat lines on or off, the minimap button, who the guild names as its crafters, and
-  **Sync now** to ask the guild for anything your board is missing. Alchemists also see their bank
+- **Settings**: notices on screen, reminders and chat lines on or off, the minimap button, the
+  window's size, the walkthrough, who the guild names as its crafters, and **Sync now** to ask the
+  guild for anything your board is missing. The button at the end of a line changes it. Alchemists also see their bank
   characters, alts and anyone tracked, each with **Remove**, and add them in the box below
   (`bank <name>`, `alias <alt> = <main>`, `track <name>`). Everything here has a slash command
   too: `/alem help` lists them.
@@ -31,6 +46,10 @@ who to mail.
 The minimap button opens the window; right-click it for Settings, drag it to move it, and
 `/alem minimap` or the Settings tab hides it. If another addon has loaded LibDBIcon, the button is
 made through that, so addons that tidy minimap buttons pick it up.
+
+The Menu can narrow to what your class is expected to bring: list each class's consumables by
+item ID in `Data/Classes.lua`, and a **For my class** button appears on the Menu for the classes
+that have some.
 
 ## For alchemists
 

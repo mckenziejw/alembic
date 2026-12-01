@@ -1,6 +1,6 @@
 -- Alembic's window: what a raider sees, what an alchemist sees, and that every tab draws and acts.
 local ALLOWED = { AlembicDB = true, SLASH_ALEMBIC1 = true, SLASH_ALEMBIC2 = true, AlembicFrame = true,
-  AlembicMinimapButton = true, Alembic_OnAddonCompartmentClick = true }
+  AlembicMinimapButton = true, Alembic_OnAddonCompartmentClick = true, AlembicToast = true }
 local before = {}
 for k in pairs(_G) do before[k] = true end
 
@@ -11,6 +11,7 @@ local TITANS_RECIPE, MONGOOSE_RECIPE = 17635, 17571
 
 -- Another alchemist's menu, heard from the guild.
 fire("CHAT_MSG_ADDON", "Alembic", "D;m.Brew;" .. client.now .. ";1;1;m;13510,13511", "GUILD", "Brew-ClassicBeta1")
+ns.Db().settings.toured = true -- the walkthrough has a test of its own
 SlashCmdList.ALEMBIC("")
 flush()
 local frame = Window.Frame()
@@ -52,7 +53,7 @@ end
 
 test("a raider sees the menu, their orders and the board", function()
   check(frame:IsShown(), "shown")
-  eq(tabsShown(), "Menu, My orders, Board, Settings", "four tabs")
+  eq(tabsShown(), "To do, Menu, My orders, Board, Settings", "five tabs")
   local text = Window.Text()
   check(text:find("Flask of the Titans | Brew | ", 1, true), text)
   check(text:find("Flask of Distilled Wisdom | Brew", 1, true), text)
@@ -166,7 +167,7 @@ test("filling a basket and ordering", function()
   local _, said = Window.Text()
   check(said:find("Ordered", 1, true), said)
   text = tabText("orders")
-  check(text:find("6 Flask of the Titans | waiting for an alchemist |  |  | just now", 1, true), text)
+  check(text:find("6 Flask of the Titans | waiting for an alchemist |  |  | ", 1, true), text)
 end)
 
 test("an order picked up shows who to mail and what; then it can be cancelled", function()
@@ -207,7 +208,7 @@ end)
 test("learning alchemy brings the alchemist's tabs", function()
   client.known[TITANS_RECIPE], client.known[MONGOOSE_RECIPE] = true, true
   fire("NEW_RECIPE_LEARNED", TITANS_RECIPE)
-  eq(tabsShown(), "Menu, My orders, Board, Craft, Mats, Stock, My kit, Accounts, Log, Settings", "all ten")
+  eq(tabsShown(), "To do (1), Menu, My orders, Board, Craft, Mats, Stock, My kit, Accounts, Log, Settings", "all eleven")
   local text = tabText("menu")
   check(text:find("Flask of the Titans | Brew, Tester", 1, true), text)
 end)
@@ -567,6 +568,56 @@ test("tooltips don't raise", function()
   eq(#client.errors, 0, "no errors")
 end)
 
+test("My orders shows what's in the mail apart from what's still to send", function()
+  local o = assert(Orders.Place({ [TITANS] = 6 }))
+  fire("CHAT_MSG_ADDON", "Alembic", string.format("D;%s;5;1;1;o;Tester;%d;claimed;Brew;;13510:6;13510:Brew;;Brew=8846:180,13423:60,13468:6", o.id, o.at),
+    "GUILD", "Brew-ClassicBeta1")
+  client.letter = { items = { { GROMSBLOOD, 100 }, { OIL, 60 } } }
+  fire("MAIL_SEND_INFO_UPDATE")
+  SendMail("Brew", "mats", "")
+  flush()
+  local text = tabText("orders")
+  check(text:find("6 Flask of the Titans | waiting on mats | Brew | 80 Gromsblood, 6 Black Lotus | ", 1, true), text)
+  rowFor(function(r) return r.id == o.id end):Click("LeftButton")
+  local opened = Window.OrderText()
+  check(opened:find("Still to mail Brew: 80 Gromsblood, 6 Black Lotus", 1, true), opened)
+  check(opened:find("In the mail to Brew, until they collect it: 100 Gromsblood, 60 Stonescale Oil", 1, true), opened)
+  rowFor(function(r) return r.id == o.id end):Run("OnEnter")
+  check(tooltipText():find("In the mail to Brew: 100 Gromsblood, 60 Stonescale Oil", 1, true), tooltipText())
+  client.letter = { items = { { GROMSBLOOD, 80 }, { LOTUS, 6 } } }
+  fire("MAIL_SEND_INFO_UPDATE")
+  SendMail("Brew", "the rest", "")
+  flush()
+  text = tabText("orders")
+  check(text:find("6 Flask of the Titans | mats in the mail | Brew | nothing more: the rest is in the mail | ", 1, true), text)
+  -- Brew collects it all
+  fire("CHAT_MSG_ADDON", "Alembic", string.format("D;%s;6;1;1;o;Tester;%d;claimed;Brew;;13510:6;13510:Brew;;", o.id, o.at),
+    "GUILD", "Brew-ClassicBeta1")
+  text = tabText("orders")
+  check(text:find("6 Flask of the Titans | mats in, being made | Brew | nothing more | ", 1, true), text)
+  eq(next(ns.Db().mailed), nil, "and nothing is in the mail")
+  -- the flasks arrive before Brew's copy has said they were sent
+  client.mail = { { sender = "Brew", subject = "flasks", items = { { TITANS, 4 } } } }
+  fire("MAIL_INBOX_UPDATE")
+  AutoLootMailItem(1)
+  flush()
+  text = tabText("orders")
+  check(text:find("6 Flask of the Titans | mats in, being made | Brew", 1, true), text)
+  rowFor(function(r) return r.id == o.id end):Click("LeftButton")
+  check(Window.OrderText():find("6 Flask of the Titans | Brew, 4 received", 1, true), Window.OrderText())
+  client.mail = { { sender = "Brew", subject = "flasks", items = { { TITANS, 2 } } } }
+  fire("MAIL_INBOX_UPDATE")
+  AutoLootMailItem(1)
+  flush()
+  text = tabText("orders")
+  check(text:find("6 Flask of the Titans | received | Brew", 1, true), text)
+  rowFor(function(r) return r.id == o.id end):Click("LeftButton")
+  check(Window.OrderText():find("6 Flask of the Titans | received from Brew", 1, true), Window.OrderText())
+  client.mail = {}
+  assert(Orders.Cancel(o.id))
+  flush()
+end)
+
 test("the Settings tab does what the slash commands do", function()
   local text = tabText("settings")
   check(text:find("Chat lines | on | ", 1, true), text)
@@ -574,15 +625,32 @@ test("the Settings tab does what the slash commands do", function()
   check(text:find("Guild's crafters | every alchemist | none named", 1, true), text)
   check(text:find("Version | from source | ", 1, true), text)
   check(action("Sync now"):IsEnabled(), "sync needs no row")
-  check(not action("On / off"):IsEnabled() and not action("Remove"):IsEnabled(), "the others do")
-  -- a switch
-  rowFor(function(r) return r.key == "announce" end):Click("LeftButton")
-  check(action("On / off"):IsEnabled() and not action("Remove"):IsEnabled(), "a switch can be switched, not removed")
-  action("On / off"):Click()
+  -- a switch has its own button on its line
+  local function line(key) return rowFor(function(r) return r.key == key end) end
+  eq(line("announce").act:GetText(), "Turn off", "a switch that's on")
+  check(not line("version").act:IsShown(), "nothing to press for the version")
+  line("announce").act:Click()
   eq(ns.Setting("announce"), false, "chat lines off")
   check(Window.Text():find("Chat lines | off | ", 1, true), Window.Text())
-  action("On / off"):Click()
-  eq(ns.Setting("announce"), true, "and on again: the row stays selected")
+  eq(line("announce").act:GetText(), "Turn on", "and its button follows")
+  line("announce").act:Click()
+  eq(ns.Setting("announce"), true, "and on again")
+  for key, on in pairs({ toasts = true, remind = false }) do
+    eq(ns.Setting(key), on, key .. " starts " .. (on and "on" or "off"))
+    line(key).act:Click()
+    eq(ns.Setting(key), not on, key .. " switched")
+    line(key).act:Click()
+  end
+  -- the window's size steps through, and comes round again
+  check(Window.Text():find("Window size | 100% | ", 1, true), Window.Text())
+  line("scale").act:Click()
+  eq(ns.Setting("scale"), 1.1, "bigger")
+  eq(frame:GetScale(), 1.1, "the window follows")
+  line("scale").act:Click()
+  line("scale").act:Click()
+  eq(ns.Setting("scale"), 0.9, "round to the smallest")
+  line("scale").act:Click()
+  eq(ns.Setting("scale"), 1, "and back")
   -- the box: banks, alts and people tracked
   for _, line in ipairs({ "bank Some Keeper", "alias Jaina Alt = Jaina", "track Outsider" }) do
     frame.entry:SetText(line)
@@ -598,9 +666,8 @@ test("the Settings tab does what the slash commands do", function()
   check(hint:find("Not done: bank <name>, alias <alt> = <main>, or track <name>", 1, true), hint)
   frame.entry:SetText("")
   for _, key in ipairs({ "bank.Some Keeper", "alias.Jaina Alt", "track.Outsider" }) do
-    rowFor(function(r) return r.key == key end):Click("LeftButton")
-    check(action("Remove"):IsEnabled() and not action("On / off"):IsEnabled(), key .. " can be removed")
-    action("Remove"):Click()
+    eq(line(key).act:GetText(), "Remove", key .. " can be removed")
+    line(key).act:Click()
   end
   eq(ns.Db().banks["Some Keeper"], nil, "the bank is gone")
   eq(ns.Db().alias["Jaina Alt"], nil, "and the alt")
@@ -653,8 +720,7 @@ test("the minimap button opens the window, moves, and can be hidden", function()
   eq(b:GetScript("OnUpdate"), nil, "let go")
   eq(math.floor(ns.Db().minimap.minimapPos + 0.5), 90, "at the top")
   -- hidden from the Settings tab, shown again by the slash command
-  rowFor(function(r) return r.key == "minimap" end):Click("LeftButton")
-  action("On / off"):Click()
+  rowFor(function(r) return r.key == "minimap" end).act:Click()
   check(not b:IsShown(), "hidden")
   eq(ns.Db().minimap.hide, true, "and remembered")
   SlashCmdList.ALEMBIC("minimap")

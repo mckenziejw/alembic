@@ -659,3 +659,170 @@ test("the guild information can name the crafters; with none named, every alchem
   client.guildInfo = nil
   eq(#client.errors, 0, "nothing broke")
 end)
+
+test("mats a raider posts are in the mail, on their side only, until the alchemist collects", function()
+  local maker = client_("Mail Maker", { [TITANS_RECIPE] = true })
+  local raider = client_("Mail Raider")
+  flush()
+  local o = assert(as(raider).Orders.Place({ [TITANS] = 2 }))
+  as(maker)
+  flush()
+  assert(maker.ns.Orders.Claim(o.id))
+  as(raider)
+  flush()
+  local Orders = raider.ns.Orders
+  local function mine() return Orders.Get(o.id) end
+  eq(Orders.Short(mine(), "Mail Maker")[GROMSBLOOD], 60, "sixty gromsblood owed")
+  -- mail to someone who's owed nothing, and a COD, are nobody's business
+  client.chat = {}
+  client.letter = { items = { { GROMSBLOOD, 20 } } }
+  fire("MAIL_SEND_INFO_UPDATE")
+  SendMail("Brew", "a gift", "")
+  flush()
+  client.letter = { items = { { GROMSBLOOD, 20 } } }
+  fire("MAIL_SEND_INFO_UPDATE")
+  SetSendMailCOD(100)
+  SendMail("Mail Maker", "for a price", "")
+  flush()
+  eq(next(Orders.InMail(mine(), "Mail Maker")), nil, "nothing in the mail yet")
+  -- two stacks of gromsblood and the oil
+  client.letter = { items = { { GROMSBLOOD, 20 }, { GROMSBLOOD, 20 }, { OIL, 20 }, { MONGOOSE, 1 } } }
+  fire("MAIL_SEND_INFO_UPDATE")
+  SendMail("Mail Maker", "mats", "")
+  flush()
+  local toSend, inMail = Orders.ToSend(mine(), "Mail Maker")
+  eq(inMail[GROMSBLOOD], 40, "forty gromsblood in the mail")
+  eq(inMail[OIL], 20, "and the oil")
+  eq(inMail[MONGOOSE], nil, "but not what wasn't owed")
+  eq(toSend[GROMSBLOOD], 20, "twenty still to send")
+  eq(toSend[OIL], nil, "no more oil")
+  eq(toSend[LOTUS], 2, "the lotus still")
+  eq(Orders.Short(mine(), "Mail Maker")[GROMSBLOOD], 60, "the alchemist has counted none of it")
+  check(chatText():find("in the mail to Mail Maker for your order: ", 1, true), chatText())
+  check(chatText():find("40 Gromsblood", 1, true), chatText())
+  eq(next(as(maker).Orders.InMail(maker.ns.Orders.Get(o.id), "Mail Maker")), nil, "the alchemist's copy knows nothing of it")
+  -- the alchemist collects: counted, so no longer in the mail
+  client.mail = { { sender = "Mail Raider", subject = "mats", items = { { GROMSBLOOD, 20 }, { GROMSBLOOD, 20 }, { OIL, 20 } } } }
+  fire("MAIL_INBOX_UPDATE")
+  AutoLootMailItem(1)
+  flush()
+  as(raider)
+  flush()
+  eq(Orders.Short(mine(), "Mail Maker")[GROMSBLOOD], 20, "twenty owed now")
+  toSend, inMail = Orders.ToSend(mine(), "Mail Maker")
+  eq(next(inMail), nil, "nothing in the mail")
+  eq(toSend[GROMSBLOOD], 20, "and twenty to send")
+  -- more than is owed: only what's owed shows
+  client.letter = { items = { { GROMSBLOOD, 20 }, { GROMSBLOOD, 10 }, { LOTUS, 2 }, { 8925, 2 } } }
+  fire("MAIL_SEND_INFO_UPDATE")
+  SendMail("Mail Maker", "the rest", "")
+  flush()
+  toSend, inMail = Orders.ToSend(mine(), "Mail Maker")
+  eq(next(toSend), nil, "nothing more to send")
+  eq(inMail[GROMSBLOOD], 20, "the twenty owed, not the thirty posted")
+  eq(inMail[LOTUS], 2, "and the lotus")
+  -- the order cancelled: nothing is owed, so nothing is noted
+  assert(Orders.Cancel(o.id))
+  flush()
+  eq(next(raider.ns.Db().mailed), nil, "forgotten once nothing is owed")
+  eq(#client.errors, 0, "nothing broke")
+end)
+
+test("consumables a raider collects are marked received before the alchemist's copy says sent", function()
+  local maker = client_("Got Maker", { [TITANS_RECIPE] = true })
+  local raider = client_("Got Raider")
+  flush()
+  local o = assert(as(raider).Orders.Place({ [TITANS] = 3 }))
+  as(maker)
+  flush()
+  assert(maker.ns.Orders.Claim(o.id))
+  as(raider)
+  flush()
+  -- the alchemist logs off before the raider hears anything was sent
+  maker.online = false
+  local Orders = raider.ns.Orders
+  local function mine() return Orders.Get(o.id) end
+  eq(Orders.Got(mine(), TITANS), 0, "none yet")
+  client.chat = {}
+  client.mail = { { sender = "Got Maker", subject = "flasks", items = { { TITANS, 2 }, { GROMSBLOOD, 1 } } } }
+  fire("MAIL_INBOX_UPDATE")
+  AutoLootMailItem(1)
+  flush()
+  eq(Orders.Got(mine(), TITANS), 2, "two received")
+  eq(mine().sent[TITANS], nil, "though nothing is marked sent")
+  check(not Orders.AllGot(mine()), "one to come")
+  check(chatText():find("received from Got Maker for your order: 2 Flask of the Titans", 1, true), chatText())
+  check(not chatText():find("isn't in your books", 1, true), chatText())
+  -- the last one, in a mail the game can't put a name to
+  client.mail = { { unknown = true, subject = "flask", items = { { TITANS, 5 } } } }
+  fire("MAIL_INBOX_UPDATE")
+  TakeInboxItem(1, 1)
+  flush()
+  eq(Orders.Got(mine(), TITANS), 3, "all three, and no more than were ordered")
+  check(Orders.AllGot(mine()), "all received")
+  eq(#raider.ns.Db().log, 0, "a raider keeps no books")
+  -- mail from someone who isn't making it changes nothing
+  local second = assert(Orders.Place({ [TITANS] = 1 }))
+  client.mail = { { sender = "Brew", subject = "a gift", items = { { TITANS, 1 } } } }
+  fire("MAIL_INBOX_UPDATE")
+  AutoLootMailItem(1)
+  flush()
+  eq(Orders.Got(Orders.Get(second.id), TITANS), 0, "nobody has picked the second up")
+  eq(#client.errors, 0, "nothing broke")
+end)
+
+test("mats collected from a sender the game can't name go to the one raider short of them, or nowhere", function()
+  local maker = client_("Named Maker", { [TITANS_RECIPE] = true, [MONGOOSE_RECIPE] = true })
+  local one = client_("Raider One")
+  local two = client_("Raider Two")
+  flush()
+  local first = assert(as(one).Orders.Place({ [TITANS] = 1 }))
+  local ns = as(maker)
+  flush()
+  assert(ns.Orders.Claim(first.id))
+  local function short(o, item) return ns.Orders.Short(ns.Orders.Get(o.id), "Named Maker")[item] end
+  eq(short(first, GROMSBLOOD), 30, "thirty gromsblood owed")
+  -- the auction house's mail with no name is still the auction house's
+  client.chat = {}
+  client.mail = { { unknown = true, subject = "Auction expired: Gromsblood", items = { { GROMSBLOOD, 20 } } } }
+  fire("MAIL_INBOX_UPDATE")
+  AutoLootMailItem(1)
+  flush()
+  eq(short(first, GROMSBLOOD), 30, "nothing counted")
+  check(not chatText():find("didn't name", 1, true), "and nothing said: " .. chatText())
+  -- one raider is short of it: theirs
+  client.mail = { { unknown = "Unknown", subject = "mats", money = 5000, items = { { GROMSBLOOD, 20 }, { OIL, 10 } } } }
+  fire("MAIL_INBOX_UPDATE")
+  AutoLootMailItem(1)
+  flush()
+  eq(short(first, GROMSBLOOD), 10, "twenty counted as Raider One's")
+  eq(short(first, OIL), nil, "and the oil")
+  eq(ns.Ledger.Account("Raider One").gold, 5000, "and the coin")
+  check(chatText():find("Raider One is the only one short of what's in it, so it's recorded as theirs", 1, true), chatText())
+  local last = ns.Db().log[#ns.Db().log]
+  check(last.via == "mail?", "marked as a guess in the log")
+  -- the name turning up before it's taken needs no guess
+  client.mail = { { unknown = true, subject = "mats", items = { { GROMSBLOOD, 5 } } } }
+  fire("MAIL_INBOX_UPDATE")
+  client.mail[1].unknown, client.mail[1].sender = nil, "Raider One"
+  fire("MAIL_INBOX_UPDATE")
+  AutoLootMailItem(1)
+  flush()
+  eq(short(first, GROMSBLOOD), 5, "counted in the ordinary way")
+  -- two raiders short of the same thing: nobody's, and said so once
+  local second = assert(as(two).Orders.Place({ [TITANS] = 1 }))
+  as(maker)
+  flush()
+  assert(ns.Orders.Claim(second.id))
+  client.chat = {}
+  client.mail = { { unknown = true, subject = "mats", items = { { GROMSBLOOD, 5 }, { LOTUS, 1 } } } }
+  fire("MAIL_INBOX_UPDATE")
+  TakeInboxItem(1, 1)
+  TakeInboxItem(1, 2)
+  flush()
+  eq(short(first, GROMSBLOOD), 5, "not counted for one")
+  eq(short(second, GROMSBLOOD), 30, "nor the other")
+  local _, times = chatText():gsub("didn't name who sent that mail, so it isn't in your books", "")
+  eq(times, 1, "said once for the mail")
+  eq(#client.errors, 0, "nothing broke")
+end)

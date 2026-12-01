@@ -10,13 +10,16 @@
 
 Core\Init.lua
 Data\Recipes.lua
+Data\Classes.lua
 Core\Catalog.lua
 Core\Comm.lua
 Core\Orders.lua
 Core\Ledger.lua
 Core\Plan.lua
 Core\Capture.lua
+Core\Todo.lua
 Core\Commands.lua
 UI\Skin.lua
+UI\Notify.lua
 UI\Minimap.lua
 UI\Window.lua

@@ -17,6 +17,8 @@ end
 
 local function tooltip(tip)
   tip:AddLine("Alembic")
+  local n = ns.Todo and ns.Todo.Count() or 0
+  if n > 0 then tip:AddLine(string.format("%d thing%s to do", n, n == 1 and "" or "s"), 1, 0.8, 0.3) end
   tip:AddLine("Click to open the order board", 1, 1, 1)
   tip:AddLine("Right-click for settings", 1, 1, 1)
   tip:AddLine("Drag to move", 0.6, 0.6, 0.6)

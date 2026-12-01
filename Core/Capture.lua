@@ -30,7 +30,7 @@ end
 -- Said once a session, and only to an alchemist with orders on: an alt's mats are the usual cause.
 local told = {}
 local function untracked(who, what)
-  if told[who] or #ns.Orders.Mine() == 0 then return end
+  if told[who] or #ns.Orders.Mine() == 0 or ns.Orders.MakingMine(who) then return end
   told[who] = true
   ns.Print(string.format("%s %s isn't in your books: they have no order with you. If it's a raider's alt, /alem alias %s = <main>.",
     what, who, who))
@@ -54,22 +54,46 @@ end
 
 -- Mail you collect --------------------------------------------------------------------------------
 
--- A mail from another player: { who, money, items = { [slot] = { item, n } } }. nil for the auction
--- house, the game, a COD you'd pay for, and your own characters.
+-- Whether a subject is one of the auction house's ("Auction expired: ..."), whatever the item.
+local function auctionSubject(subject)
+  if type(subject) ~= "string" then return false end
+  for _, form in ipairs({ AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_REMOVED_MAIL_SUBJECT, AUCTION_WON_MAIL_SUBJECT,
+    AUCTION_SOLD_MAIL_SUBJECT, AUCTION_OUTBID_MAIL_SUBJECT }) do
+    if type(form) == "string" then
+      local pattern = "^" .. form:gsub("%p", "%%%0"):gsub("%%%%s", ".*") .. "$"
+      if subject:find(pattern) then return true end
+    end
+  end
+  return false
+end
+
+-- A mail from another player: { who, tracked, unknown, money, items = { [slot] = { item, n } } }.
+-- tracked: it goes in your books. unknown: the game couldn't name who sent it (a server hiccup:
+-- the name may come with the next look at the inbox). nil for the auction house, the game, a COD
+-- you'd pay for, and mail that is nobody's business.
 local function readMail(index)
   if not GetInboxHeaderInfo then return nil end
-  local _, _, sender, _, money, cod, _, itemCount, _, wasReturned, _, canReply, isGM = GetInboxHeaderInfo(index)
-  if type(sender) ~= "string" or sender == "" or isGM then return nil end
-  -- Mail nobody can answer is the auction house's or the game's. A mail of yours that came back
-  -- is from the raider it was sent to, and taking it undoes the delivery.
-  if canReply == false and not wasReturned then return nil end
+  local _, _, sender, subject, money, cod, _, itemCount, _, wasReturned, _, canReply, isGM = GetInboxHeaderInfo(index)
+  if isGM then return nil end
   if GetInboxInvoiceInfo and GetInboxInvoiceInfo(index) then return nil end
   if cod and cod > 0 then return nil end
-  if ns.IsMine(sender) and not Capture.Tracked(sender) then return nil end -- your own, and no order: say nothing
-  local m = { who = ns.Name(sender), money = money or 0, items = {} }
-  if not Capture.Tracked(m.who) then
-    if (itemCount or 0) > 0 or m.money > 0 then untracked(m.who, "mail from") end
-    return nil
+  local m = { money = money or 0, items = {} }
+  if type(sender) ~= "string" or sender == "" or sender == UNKNOWNOBJECT or sender == UNKNOWN then
+    if auctionSubject(subject) or ((itemCount or 0) == 0 and m.money == 0) then return nil end
+    m.unknown = true
+  else
+    -- Mail nobody can answer is the auction house's or the game's. A mail of yours that came back
+    -- is from the raider it was sent to, and taking it undoes the delivery.
+    if canReply == false and not wasReturned then return nil end
+    m.who = ns.Name(sender)
+    m.tracked = Capture.Tracked(m.who)
+    if not m.tracked then
+      if ns.IsMine(sender) then return nil end -- your own, and no order: say nothing
+      if not ns.Orders.MakingMine(m.who) then
+        if (itemCount or 0) > 0 or m.money > 0 then untracked(m.who, "mail from") end
+        return nil
+      end
+    end
   end
   if itemCount and itemCount > 0 and GetInboxItem then
     for slot = 1, RECEIVE do
@@ -78,6 +102,62 @@ local function readMail(index)
     end
   end
   return m
+end
+
+-- Whose a mail with no sender's name must be: the one raider with an order you picked up who is
+-- short of something in it. nil when there's none, or more than one.
+local function guess(m)
+  if m.guess ~= nil then return m.guess or nil end
+  local me, found, many = ns.Me(), nil, false
+  for _, o in ipairs(ns.Orders.Mine()) do
+    local short = ns.Orders.Short(o, me)
+    for _, it in pairs(m.items) do
+      if short[it.item] and found ~= o.who then
+        many = found ~= nil
+        found = o.who
+      end
+    end
+  end
+  m.guess = (found and not many) and found or false
+  return m.guess or nil
+end
+
+-- What was just taken from a mail: your alchemist's consumables are marked received on your
+-- orders; the rest goes in your books under whoever sent it.
+local function took(m, items, money)
+  local got = ns.Orders.Collected(m.who, items) -- with no name, from whichever alchemist is making it
+  if got then
+    for item in pairs(got) do items[item] = (items[item] or 0) - got[item] end
+    if ns.Setting("announce") then
+      ns.Print(string.format("received%s for your order: %s", m.who and (" from " .. m.who) or "", (ns.Catalog.List(got))))
+    end
+  end
+  local rest = {}
+  for item, n in pairs(items) do
+    if n > 0 then rest[item] = n end
+  end
+  if not next(rest) and money == 0 then return end
+  local who, via = m.who, "mail"
+  if m.unknown then
+    if #ns.Orders.Mine() == 0 then return end -- no orders picked up: nobody's mail is your business
+    who, via = guess(m), "mail?"
+    if not who then
+      if not m.warned then
+        m.warned = true
+        ns.Print("the game didn't name who sent that mail, so it isn't in your books. If it was for an order: /alem in <name> <n> <item>, or Mats OK on the Board.")
+      end
+      return
+    end
+    if not m.said then
+      m.said = true
+      ns.Print(string.format("the game didn't name who sent that mail. %s is the only one short of what's in it, so it's recorded as theirs; delete it on the Log tab if that's wrong.", who))
+    end
+  elseif not m.tracked then
+    return
+  end
+  record("in", who, rest, via)
+  if money > 0 then ns.Ledger.Gold(who, money, via) end
+  announce(who, "mail from", rest, money)
 end
 
 -- The inbox as last drawn: by the time a take is seen, the client may have emptied the mail.
@@ -94,16 +174,15 @@ local function tookItem(index, slot)
   local it = m and m.items[slot]
   if not it then return end
   m.items[slot] = nil
-  ns.Ledger.Items("in", m.who, it.item, it.n, "mail")
-  announce(m.who, "mail from", { [it.item] = it.n })
+  took(m, { [it.item] = it.n }, 0)
 end
 
 local function tookMoney(index)
   local m = inbox[index]
   if not (m and m.money > 0) then return end
-  ns.Ledger.Gold(m.who, m.money, "mail")
-  announce(m.who, "mail from", {}, m.money)
+  local money = m.money
   m.money = 0
+  took(m, {}, money)
 end
 
 local function tookAll(index)
@@ -114,13 +193,9 @@ local function tookAll(index)
     items[it.item] = (items[it.item] or 0) + it.n
     m.items[slot] = nil
   end
-  record("in", m.who, items, "mail")
   local money = m.money
-  if money > 0 then
-    ns.Ledger.Gold(m.who, money, "mail")
-    m.money = 0
-  end
-  announce(m.who, "mail from", items, money)
+  m.money = 0
+  took(m, items, money)
 end
 
 if hooksecurefunc then
@@ -155,13 +230,15 @@ ns.On("MAIL_SEND_INFO_UPDATE", function() draft.items = readDraft() end)
 
 local sending -- the letter on its way, until the server says it went
 local posting -- the same, when it's to a character of yours: stock on the move, not a delivery
+local mailing -- the same, whoever it's to: mats for an order of yours are then in the mail (Orders.Mailed)
 local function sent(recipient)
-  sending, posting = nil, nil
+  sending, posting, mailing = nil, nil, nil
   local who = ns.Name(recipient)
   if not who then return end
   local items, any = readDraft()
   if not any then items = draft.items end
   local isCod = math.max(GetSendMailCOD and GetSendMailCOD() or 0, draft.cod) > 0
+  if not isCod then mailing = { who = who, items = items } end
   if not isCod and (ns.IsMine(who) or ns.Db().banks[who]) then posting = { who = who, items = items } end
   if not Capture.Tracked(who) then return end
   local money = math.max(GetSendMailMoney and GetSendMailMoney() or 0, draft.money)
@@ -172,15 +249,19 @@ end
 if hooksecurefunc and SendMail then hooksecurefunc("SendMail", sent) end
 
 ns.On("MAIL_SEND_SUCCESS", function()
-  local s, p = sending, posting
-  sending, posting, draft.items, draft.money, draft.cod = nil, nil, {}, 0, 0
+  local s, p, m = sending, posting, mailing
+  sending, posting, mailing, draft.items, draft.money, draft.cod = nil, nil, nil, {}, 0, 0
   if p then ns.Catalog.Posted(p.who, p.items) end
+  local noted = m and ns.Orders.Mailed(m.who, m.items)
+  if noted and ns.Setting("announce") then
+    ns.Print(string.format("in the mail to %s for your order: %s. It counts once they collect it.", m.who, (ns.Catalog.List(noted))))
+  end
   if not s then return end
   record("out", s.who, s.items, "mail")
   if s.money > 0 then ns.Ledger.Gold(s.who, -s.money, "mail") end
   announce(s.who, "mailed to", s.items, s.money)
 end)
-ns.On("MAIL_FAILED", function() sending, posting, draft.money, draft.cod = nil, nil, 0, 0 end)
+ns.On("MAIL_FAILED", function() sending, posting, mailing, draft.money, draft.cod = nil, nil, nil, 0, 0 end)
 
 -- Trades ------------------------------------------------------------------------------------------
 

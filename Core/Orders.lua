@@ -281,6 +281,183 @@ function Orders.Short(o, crafter)
   return out
 end
 
+-- Mats in the mail ---------------------------------------------------------------------------------
+-- An order's mats count as received when the alchemist collects them, which may be hours after
+-- they were posted. So the raider's own copy notes what it posts to an alchemist who is owed it:
+-- db.mailed[raider][alchemist][reagent] = { n = posted and not yet counted, short = what that
+-- alchemist was owed in all when last looked, at = when last posted }. As the alchemist counts
+-- mats in, what they're owed falls, and that much is no longer in the mail. Nobody else hears of
+-- it: it only changes what you're shown as still to send.
+
+-- What a raider's live orders owe an alchemist in all, and those orders, oldest first.
+local function owed(raider, crafter)
+  local total, orders = {}, {}
+  for _, o in pairs(ns.Db().orders) do
+    local short = o.who == raider and Orders.Active(o) and o.short[crafter]
+    if short and next(short) then
+      orders[#orders + 1] = o
+      for id, n in pairs(short) do total[id] = (total[id] or 0) + n end
+    end
+  end
+  table.sort(orders, function(a, b)
+    if a.at ~= b.at then return a.at < b.at end
+    return a.id < b.id
+  end)
+  return total, orders
+end
+
+local MAIL_LIFE = 30 * DAY -- a letter not collected by then goes back
+
+function Orders.SettleMailed()
+  local mailed = ns.Db().mailed
+  if not next(mailed) then return end
+  for raider, to in pairs(mailed) do
+    for crafter, mats in pairs(to) do
+      local total = owed(raider, crafter)
+      for id, e in pairs(mats) do
+        local now = total[id] or 0
+        if now < e.short then e.n = e.n - (e.short - now) end
+        e.short = now
+        if e.n <= 0 or now == 0 or ns.Now() - e.at > MAIL_LIFE then mats[id] = nil end
+      end
+      if not next(mats) then to[crafter] = nil end
+    end
+    if not next(to) then mailed[raider] = nil end
+  end
+end
+
+-- You posted these to an alchemist: what of it they're owed for your orders is now in the mail.
+-- Returns that part, { [reagent] = n }, or nil when none of it was owed.
+function Orders.Mailed(crafter, items)
+  crafter = ns.Name(crafter)
+  local me = ns.Me()
+  if not crafter or crafter == me then return nil end
+  Orders.SettleMailed()
+  local total = owed(me, crafter)
+  local noted
+  for id, n in pairs(items or {}) do
+    if total[id] and n > 0 then
+      local mailed = ns.Db().mailed
+      mailed[me] = mailed[me] or {}
+      mailed[me][crafter] = mailed[me][crafter] or {}
+      local e = mailed[me][crafter][id] or { n = 0 }
+      e.n, e.short, e.at = e.n + n, total[id], ns.Now()
+      mailed[me][crafter][id] = e
+      noted = noted or {}
+      noted[id] = n
+    end
+  end
+  if noted then ns.Changed() end
+  return noted
+end
+
+-- The part of what an order still owes an alchemist that is in the mail to them: { [reagent] = n }.
+-- What's posted covers the raider's oldest order first, as the alchemist's books will.
+function Orders.InMail(o, crafter)
+  local out = {}
+  local mats = (ns.Db().mailed[o.who] or {})[crafter]
+  if not mats or not Orders.Active(o) then return out end
+  local _, orders = owed(o.who, crafter)
+  for id, e in pairs(mats) do
+    local left = e.n
+    for _, other in ipairs(orders) do
+      local take = math.min(left, other.short[crafter][id] or 0)
+      if other == o then
+        if take > 0 then out[id] = take end
+        break
+      end
+      left = left - take
+    end
+  end
+  return out
+end
+
+-- What an order still owes an alchemist that hasn't been posted either: { [reagent] = n }.
+function Orders.ToSend(o, crafter)
+  local out, inMail = {}, Orders.InMail(o, crafter)
+  for id, n in pairs(Orders.Short(o, crafter)) do
+    local left = n - (inMail[id] or 0)
+    if left > 0 then out[id] = left end
+  end
+  return out, inMail
+end
+
+-- Consumables collected ---------------------------------------------------------------------------
+-- An order's items count as sent when the alchemist's copy says so, which you hear only once
+-- you're both online, or from someone who was. So the raider's own copy also notes what it
+-- collects from the alchemist: db.received[order id][item] = n. Like mats in the mail, nobody else
+-- hears of it.
+
+-- How many of an item of an order have reached whoever ordered, as far as this copy knows.
+function Orders.Got(o, item)
+  local received = (ns.Db().received[o.id] or {})[item] or 0
+  return math.min(o.items[item] or 0, math.max(o.sent[item] or 0, received))
+end
+
+-- Whether everything in an order has.
+function Orders.AllGot(o)
+  for item, n in pairs(o.items) do
+    if Orders.Got(o, item) < n then return false end
+  end
+  return true
+end
+
+-- Whether someone is making something of a live order of yours, or made one you've yet to collect.
+function Orders.MakingMine(name)
+  local me, arrived = ns.Me(), ns.Db().arrived
+  for _, o in pairs(ns.Db().orders) do
+    if o.who == me and (Orders.Active(o) or arrived[o.id]) then
+      for _, maker in pairs(o.makers) do
+        if maker == name then return true end
+      end
+    end
+  end
+  return false
+end
+
+-- You collected these from an alchemist (nil: the game didn't name the sender): what of it your
+-- orders were waiting for from them is marked received, oldest order first. Returns that part,
+-- { [itemID] = n }, or nil when none of it was.
+function Orders.Collected(crafter, items)
+  local me, mine = ns.Me(), {}
+  for _, o in pairs(ns.Db().orders) do
+    if o.who == me and Orders.Active(o) then mine[#mine + 1] = o end
+  end
+  table.sort(mine, function(a, b)
+    if a.at ~= b.at then return a.at < b.at end
+    return a.id < b.id
+  end)
+  local received, noted = ns.Db().received, nil
+  for item, n in pairs(items or {}) do
+    local left = n
+    for _, o in ipairs(mine) do
+      local maker = o.makers[item]
+      if left > 0 and maker and (not crafter or maker == crafter) then
+        local had = (received[o.id] or {})[item] or 0
+        local take = math.min(left, o.items[item] - had)
+        if take > 0 then
+          received[o.id] = received[o.id] or {}
+          received[o.id][item] = had + take
+          left = left - take
+          noted = noted or {}
+          noted[item] = (noted[item] or 0) + take
+        end
+      end
+    end
+  end
+  -- An order already marked sent: what you've just collected of it is what To do was asking for.
+  local arrived, cleared = ns.Db().arrived, false
+  for id in pairs(arrived) do
+    local o = ns.Db().orders[id]
+    for item in pairs(o and items or {}) do
+      local maker = o.items[item] and o.makers[item]
+      if maker and (not crafter or maker == crafter) then arrived[id], cleared = nil, true end
+    end
+  end
+  if noted or cleared then ns.Changed() end
+  return noted
+end
+
 -- When you picked an item of an order up, and the id your books' next entry then had: they count
 -- the item from there. Kept on this computer only; without it, when the order was placed.
 function Orders.PickedAt(o, item)
@@ -483,7 +660,9 @@ end
 
 -- The shared records (Core/Comm.lua) ---------------------------------------------------------------
 
-local function tell(text)
+-- In chat and on screen. tab: where in the window it's dealt with.
+local function tell(text, tab)
+  if ns.Tell then return ns.Tell(text, tab) end
   if ns.Setting("announce") then ns.Print(text) end
 end
 
@@ -493,7 +672,10 @@ local function news(old, o)
   local items = Orders.ItemsText(o, 4)
   if ns.IsMine(o.who) then
     if o.status == "done" then
-      if old and old.status ~= "done" then tell(string.format("Your order (%s) has been sent: check your mail.", items)) end
+      if old and old.status ~= "done" then
+        if not Orders.AllGot(old) then ns.Db().arrived[o.id] = ns.Now() end -- To do asks you to collect it
+        tell(string.format("Your order (%s) has been sent: check your mail.", items), "orders")
+      end
       return
     end
     if not Orders.Active(o) then return end
@@ -509,9 +691,9 @@ local function news(old, o)
       local what = whole and ("your order (" .. items .. ")") or (ns.Catalog.List(theirs, 4) .. " from your order")
       if fresh then
         local mats, n = ns.Catalog.List(short)
-        tell(string.format("%s picked up %s. %s", crafter, what, n > 0 and ("Mail them: " .. mats .. ".") or "They have the mats already."))
+        tell(string.format("%s picked up %s. %s", crafter, what, n > 0 and ("Mail them: " .. mats .. ".") or "They have the mats already."), "orders")
       elseif next(Orders.Short(old, crafter)) and not next(short) then
-        tell(string.format("%s has all the mats for %s.", crafter, what))
+        tell(string.format("%s has all the mats for %s.", crafter, what), "orders")
       end
     end
     local back = {} -- [alchemist] = what they put back
@@ -522,11 +704,11 @@ local function news(old, o)
       end
     end
     for crafter, put in pairs(back) do
-      tell(string.format("%s put %s from your order back on the board.", crafter, (ns.Catalog.List(put, 4))))
+      tell(string.format("%s put %s from your order back on the board.", crafter, (ns.Catalog.List(put, 4))), "orders")
     end
   elseif old and Orders.Working(old) then
     if o.status == "cancelled" then
-      tell(string.format("%s cancelled their order (%s).", o.who, items))
+      tell(string.format("%s cancelled their order (%s).", o.who, items), "board")
     else
       local lost = {} -- [alchemist] = what went to them instead
       for item in pairs(Orders.ItemsOf(old, me)) do
@@ -537,11 +719,11 @@ local function news(old, o)
         end
       end
       for crafter, went in pairs(lost) do
-        tell(string.format("%s's order (%s) went to %s, who picked it up at the same moment.", o.who, (ns.Catalog.List(went, 4)), crafter))
+        tell(string.format("%s's order (%s) went to %s, who picked it up at the same moment.", o.who, (ns.Catalog.List(went, 4)), crafter), "board")
       end
     end
   elseif not old and o.status == "open" and Orders.IsCrafter() and ns.Now() - o.at < 300 then
-    tell(string.format("New order from %s: %s.", o.who, items))
+    tell(string.format("New order from %s: %s.", o.who, items), "board")
   end
 end
 
@@ -645,6 +827,9 @@ ns.On("PLAYER_LOGIN", function()
   end
   for id in pairs(db.picked) do
     if not db.orders[id] then db.picked[id] = nil end
+  end
+  for id in pairs(db.received) do
+    if not db.orders[id] then db.received[id] = nil end
   end
   -- A menu left empty (by an earlier version, at a login when the game denied every recipe) is no menu.
   for name, menu in pairs(db.menus) do

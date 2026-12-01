@@ -53,6 +53,7 @@ ERR_AUCTION_SOLD_S = "A buyer has been found for your auction of %s."
 AUCTION_EXPIRED_MAIL_SUBJECT = "Auction expired: %s"
 AUCTION_REMOVED_MAIL_SUBJECT = "Auction cancelled: %s"
 ATTACHMENTS_MAX_RECEIVE = 16
+UNKNOWNOBJECT = "Unknown"
 
 function GetInboxNumItems() return #client.mail end
 function GetInboxHeaderInfo(i)
@@ -61,8 +62,11 @@ function GetInboxHeaderInfo(i)
   local attached = 0
   for _, it in ipairs(m.items or {}) do if it[2] > 0 then attached = attached + 1 end end
   -- m.sender: a player wrote it, so it can be answered; without one it's the auction house's.
-  return nil, nil, m.sender or "Auction House", m.subject, m.money or 0, m.cod or 0, 29.9, attached, false, m.returned or false,
-    nil, m.sender ~= nil and not m.returned, false
+  -- m.unknown: the server couldn't name the sender, as a string ("Unknown") or as nothing at all.
+  local sender = m.sender or "Auction House"
+  if m.unknown then sender = m.unknown ~= true and m.unknown or nil end
+  return nil, nil, sender, m.subject, m.money or 0, m.cod or 0, 29.9, attached, false, m.returned or false,
+    nil, m.sender ~= nil and not m.returned and not m.unknown, false
 end
 function GetInboxInvoiceInfo(i)
   local v = client.mail[i] and client.mail[i].invoice
@@ -95,11 +99,27 @@ end
 local timers = {}
 client.uptime = 0
 function GetTime() return client.uptime end
+-- Tickers don't run on their own: a test calls tick() to run every one of this world's once.
+local tickers = {}
 C_Timer = {
   After = function(delay, fn)
     timers[#timers + 1] = { fn = fn, world = current, due = client.uptime + (tonumber(delay) or 0) }
   end,
+  NewTicker = function(every, fn)
+    tickers[#tickers + 1] = { fn = fn, world = current }
+  end,
 }
+function tick()
+  for _, t in ipairs(tickers) do
+    if t.world == current then t.fn() end
+  end
+  flush()
+end
+function UnitClass() return "Class", client.class or "PRIEST" end
+function InCombatLockdown() return client.combat == true end
+function IsInInstance() return client.instance ~= nil, client.instance or "none" end
+client.sounds = {}
+function PlaySound(id) client.sounds[#client.sounds + 1] = id end
 function flush()
   local guard, back = 0, current
   while #timers > 0 do
