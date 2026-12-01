@@ -3,7 +3,7 @@
 A guild's order board for consumables, for WoW: Forever. Everyone installs it. Raiders order from a
 menu of what the guild's alchemists can actually make and are told which mats to mail; an alchemist
 picks the order up, the addon watches their mailbox for the mats, and mailing the consumables closes
-the order. `/alem` opens it.
+the order. The minimap button or `/alem` opens it.
 
 ## For everyone
 
@@ -22,9 +22,27 @@ An order can be shared between alchemists, each making some of it; you then mail
 mats for their part. Hold your mats for an item until an alchemist has picked it up: then you know
 who to mail.
 
+- **Settings**: chat lines on or off, the minimap button, who the guild names as its crafters, and
+  **Sync now** to ask the guild for anything your board is missing. Alchemists also see their bank
+  characters, alts and anyone tracked, each with **Remove**, and add them in the box below
+  (`bank <name>`, `alias <alt> = <main>`, `track <name>`). Everything here has a slash command
+  too: `/alem help` lists them.
+
+The minimap button opens the window; right-click it for Settings, drag it to move it, and
+`/alem minimap` or the Settings tab hides it. If another addon has loaded LibDBIcon, the button is
+made through that, so addons that tidy minimap buttons pick it up.
+
 ## For alchemists
 
 Anyone who knows an Alchemy recipe; the tabs appear by themselves.
+
+A guild can keep that to its designated crafters. Someone who can edit the guild information adds
+a line to it:
+
+    Alchemists: Vex Ashfall, Brew Mash
+
+Only the alchemists named are then on the menu and can pick orders up; a first name alone will do.
+With no such line, every alchemist with the addon counts. `/alem crafters` shows who is named.
 
 - **Board**: click an order to open it, and **Pick up** the items you'll make; the rest stay on the
   board for another alchemist. **Pick up all** takes everything in it you can make that nobody has.
@@ -81,7 +99,6 @@ of one order in the same moment, both keep theirs. `/alem sync` asks again by ha
   long as someone who has it is online then.
 - An order lives 30 days from when it was placed, whatever its state, then drops off every board.
 - An item of an order goes to one alchemist whole: ten flasks can't be split five and five.
-- Vials and other vendor reagents under 1g are always on the alchemist.
 - Only Alchemy recipes are known. A kit can hold any item, by link or id, but it's bought, not made.
 - Collecting a mail with full bags records all of it, though some stays in the mailbox. Delete the
   extra on the Log tab.

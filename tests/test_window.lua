@@ -1,5 +1,6 @@
 -- Alembic's window: what a raider sees, what an alchemist sees, and that every tab draws and acts.
-local ALLOWED = { AlembicDB = true, SLASH_ALEMBIC1 = true, SLASH_ALEMBIC2 = true, AlembicFrame = true }
+local ALLOWED = { AlembicDB = true, SLASH_ALEMBIC1 = true, SLASH_ALEMBIC2 = true, AlembicFrame = true,
+  AlembicMinimapButton = true, Alembic_OnAddonCompartmentClick = true }
 local before = {}
 for k in pairs(_G) do before[k] = true end
 
@@ -51,7 +52,7 @@ end
 
 test("a raider sees the menu, their orders and the board", function()
   check(frame:IsShown(), "shown")
-  eq(tabsShown(), "Menu, My orders, Board", "three tabs")
+  eq(tabsShown(), "Menu, My orders, Board, Settings", "four tabs")
   local text = Window.Text()
   check(text:find("Flask of the Titans | Brew | ", 1, true), text)
   check(text:find("Flask of Distilled Wisdom | Brew", 1, true), text)
@@ -118,7 +119,7 @@ test("filling a basket and ordering", function()
   local text = Window.Text()
   check(text:find("Flask of the Titans | Brew | 6", 1, true), text)
   local lines, note = Window.BasketText()
-  eq(lines, "Flask of the Titans = 6\nMats you'll mail\nGromsblood = 180\nStonescale Oil = 60\nBlack Lotus = 6", "the basket")
+  eq(lines, "Flask of the Titans = 6\nMats you'll mail\nGromsblood = 180\nStonescale Oil = 60\nBlack Lotus = 6\nCrystal Vial = 6", "the basket")
   check(note:find("Can be made by Brew.", 1, true), note)
   eq(frame.basket.count:GetText(), "6 of 1 kind", "count")
   check(action("Place order"):IsEnabled(), "can order")
@@ -206,7 +207,7 @@ end)
 test("learning alchemy brings the alchemist's tabs", function()
   client.known[TITANS_RECIPE], client.known[MONGOOSE_RECIPE] = true, true
   fire("NEW_RECIPE_LEARNED", TITANS_RECIPE)
-  eq(tabsShown(), "Menu, My orders, Board, Craft, Mats, Stock, My kit, Accounts, Log", "all nine")
+  eq(tabsShown(), "Menu, My orders, Board, Craft, Mats, Stock, My kit, Accounts, Log, Settings", "all ten")
   local text = tabText("menu")
   check(text:find("Flask of the Titans | Brew, Tester", 1, true), text)
 end)
@@ -232,7 +233,7 @@ test("an alchemist picks an order up off the board, and can put it back", functi
   eq(o.makers[TITANS], "Tester", "the flasks are yours")
   eq(o.makers[MONGOOSE], nil, "the elixirs are still on the board")
   local text, hint = Window.Text()
-  check(hint:find("Thrall is being told to mail you: 60 Gromsblood, 20 Stonescale Oil, 2 Black Lotus.", 1, true), hint)
+  check(hint:find("Thrall is being told to mail you: 60 Gromsblood, 20 Stonescale Oil, 2 Black Lotus, 2 Crystal Vial.", 1, true), hint)
   check(text:find("Thrall | 5 Elixir of the Mongoose, 2 Flask of the Titans | partly picked up | Tester", 1, true), text)
   opened = Window.OrderText()
   check(opened:find("2 Flask of the Titans | you [Put back]", 1, true), "it stays open: " .. tostring(opened))
@@ -278,7 +279,7 @@ test("the alchemist's tabs follow the books", function()
   client.bags[TITANS] = 1
   flush()
   local text = tabText("accounts")
-  check(text:find("Thrall | 7 | 1 | 3 kinds short | 100g+ |  | 100g | just now", 1, true), text)
+  check(text:find("Thrall | 7 | 1 | 4 kinds short | 100g+ |  | 100g | just now", 1, true), text)
   text = tabText("craft")
   check(text:find("Flask of the Titans | 2 |  | 1 | 1 | 0", 1, true), text)
   check(text:find("Elixir of the Mongoose | 5 |  |  | 5 | 0", 1, true), text)
@@ -563,6 +564,104 @@ test("tooltips don't raise", function()
       if row:IsShown() then row:Run("OnEnter") end
     end
   end
+  eq(#client.errors, 0, "no errors")
+end)
+
+test("the Settings tab does what the slash commands do", function()
+  local text = tabText("settings")
+  check(text:find("Chat lines | on | ", 1, true), text)
+  check(text:find("Minimap button | on | ", 1, true), text)
+  check(text:find("Guild's crafters | every alchemist | none named", 1, true), text)
+  check(text:find("Version | from source | ", 1, true), text)
+  check(action("Sync now"):IsEnabled(), "sync needs no row")
+  check(not action("On / off"):IsEnabled() and not action("Remove"):IsEnabled(), "the others do")
+  -- a switch
+  rowFor(function(r) return r.key == "announce" end):Click("LeftButton")
+  check(action("On / off"):IsEnabled() and not action("Remove"):IsEnabled(), "a switch can be switched, not removed")
+  action("On / off"):Click()
+  eq(ns.Setting("announce"), false, "chat lines off")
+  check(Window.Text():find("Chat lines | off | ", 1, true), Window.Text())
+  action("On / off"):Click()
+  eq(ns.Setting("announce"), true, "and on again: the row stays selected")
+  -- the box: banks, alts and people tracked
+  for _, line in ipairs({ "bank Some Keeper", "alias Jaina Alt = Jaina", "track Outsider" }) do
+    frame.entry:SetText(line)
+    frame.entry:Run("OnEnterPressed")
+  end
+  text = Window.Text()
+  check(text:find("Bank | Some Keeper | not seen with Alembic yet", 1, true), text)
+  check(text:find("Alt | Jaina Alt | mail and orders count as Jaina's", 1, true), text)
+  check(text:find("Tracked | Outsider | a ledger kept without an order", 1, true), text)
+  frame.entry:SetText("nonsense")
+  frame.entry:Run("OnEnterPressed")
+  local _, hint = Window.Text()
+  check(hint:find("Not done: bank <name>, alias <alt> = <main>, or track <name>", 1, true), hint)
+  frame.entry:SetText("")
+  for _, key in ipairs({ "bank.Some Keeper", "alias.Jaina Alt", "track.Outsider" }) do
+    rowFor(function(r) return r.key == key end):Click("LeftButton")
+    check(action("Remove"):IsEnabled() and not action("On / off"):IsEnabled(), key .. " can be removed")
+    action("Remove"):Click()
+  end
+  eq(ns.Db().banks["Some Keeper"], nil, "the bank is gone")
+  eq(ns.Db().alias["Jaina Alt"], nil, "and the alt")
+  eq(ns.Db().tracked["Outsider"], nil, "and the one tracked")
+  action("Sync now"):Click()
+  _, hint = Window.Text()
+  check(hint:find("asked the guild", 1, true), hint)
+  -- named crafters show
+  client.guildInfo = "Alchemists: Tester, Brew Mash"
+  fire("GUILD_ROSTER_UPDATE")
+  text = tabText("settings")
+  check(text:find("Guild's crafters | Brew Mash, Tester | named in the guild information", 1, true), text)
+  client.guildInfo = "nothing"
+  fire("GUILD_ROSTER_UPDATE")
+  client.guildInfo = nil
+end)
+
+test("Forget, on Accounts, asks twice", function()
+  Ledger.Items("in", "Jaina", GROMSBLOOD, 5)
+  Ledger.Items("in", "Jaina", OIL, 5)
+  tabText("accounts")
+  rowFor(function(a) return a.who == "Jaina" end):Click("LeftButton")
+  action("Forget"):Click()
+  local _, hint = Window.Text()
+  check(hint:find("Press Forget again to wipe Jaina from your books: 2 entries.", 1, true), hint)
+  check(rowFor(function(a) return a.who == "Jaina" end), "still there")
+  action("Forget"):Click()
+  _, hint = Window.Text()
+  check(hint:find("forgot Jaina: 2 entries", 1, true), hint)
+  check(not rowFor(function(a) return a.who == "Jaina" end), "gone")
+end)
+
+test("the minimap button opens the window, moves, and can be hidden", function()
+  local b = AlembicMinimapButton
+  check(b and b:IsShown(), "there, and shown")
+  check(Window.IsShown(), "the window is open")
+  b:Click("LeftButton")
+  check(not Window.IsShown(), "a click shuts it")
+  b:Click("LeftButton")
+  check(Window.IsShown(), "and opens it")
+  tabText("menu")
+  b:Click("RightButton")
+  check(Window.Text():find("Chat lines", 1, true), "a right-click opens the settings")
+  -- dragged to the top of the minimap
+  Minimap.GetCenter = function() return 100, 100 end
+  client.cursor = { 100, 200 }
+  b:Run("OnDragStart")
+  b:Run("OnUpdate")
+  b:Run("OnDragStop")
+  eq(b:GetScript("OnUpdate"), nil, "let go")
+  eq(math.floor(ns.Db().minimap.minimapPos + 0.5), 90, "at the top")
+  -- hidden from the Settings tab, shown again by the slash command
+  rowFor(function(r) return r.key == "minimap" end):Click("LeftButton")
+  action("On / off"):Click()
+  check(not b:IsShown(), "hidden")
+  eq(ns.Db().minimap.hide, true, "and remembered")
+  SlashCmdList.ALEMBIC("minimap")
+  check(b:IsShown(), "shown again")
+  Alembic_OnAddonCompartmentClick(nil, "LeftButton")
+  check(not Window.IsShown(), "the game's addon menu toggles it too")
+  SlashCmdList.ALEMBIC("")
   eq(#client.errors, 0, "no errors")
 end)
 

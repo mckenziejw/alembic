@@ -104,22 +104,20 @@ function Catalog.Making(itemID)
   return Catalog.Recipe(list[1])
 end
 
--- Vials and the like: vendor reagents cheap enough that the alchemist just buys them.
+-- Vials and the like: vendor reagents cheap enough that nobody looks for them on the auction house.
 function Catalog.IsVial(itemID)
   local price = ns.VendorItems[itemID]
   return price ~= nil and price <= CHEAP
 end
 
--- What `units` of an item take to make: { [reagentID] = qty }. Vials are left out: they're on the
--- alchemist. Fractions are kept (a recipe that makes two halves its reagents a unit).
+-- What `units` of an item take to make: { [reagentID] = qty }, vials included: whoever orders
+-- supplies them too. Fractions are kept (a recipe that makes two halves its reagents a unit).
 function Catalog.Reagents(itemID, units, into)
   into = into or {}
   local recipe = Catalog.Making(itemID)
   if not recipe then return into end
   for _, reagent in ipairs(recipe.reagents) do
-    if not Catalog.IsVial(reagent.id) then
-      into[reagent.id] = (into[reagent.id] or 0) + reagent.qty * units / recipe.qty
-    end
+    into[reagent.id] = (into[reagent.id] or 0) + reagent.qty * units / recipe.qty
   end
   return into
 end

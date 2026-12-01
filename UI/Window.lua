@@ -387,6 +387,22 @@ local TABS = {
       end)
       return out
     end,
+    buttons = {
+      -- Wipes a raider's entries: asks twice, since it can't be undone.
+      { "Forget", 80, function(a)
+        if state.forgetting ~= a.who then
+          state.forgetting = a.who
+          local n = 0
+          for _, e in ipairs(ns.Db().log) do
+            if ns.Main(e.who) == a.who then n = n + 1 end
+          end
+          return string.format("Press Forget again to wipe %s from your books: %d entries. It can't be undone.", a.who, n)
+        end
+        state.forgetting = nil
+        ns.Db().tracked[a.who] = nil
+        return string.format("forgot %s: %d entries", a.who, ns.Ledger.Forget(a.who))
+      end, keep = true },
+    },
   },
   {
     key = "log", title = "Log", crafter = true,
@@ -418,6 +434,79 @@ local TABS = {
         ns.Ledger.Remove(e.id)
         return "deleted"
       end },
+    },
+  },
+  {
+    -- What the slash commands set, for those who'd rather click: /alem help lists the same.
+    key = "settings", title = "Settings",
+    placeholder = function()
+      return ns.Orders.IsCrafter() and "bank <name>     alias <alt> = <main>     track <name>" or nil
+    end,
+    empty = "",
+    columns = {
+      { "Setting", 150, function(r) return r.label end },
+      { "Now", 230, function(r) return r.value, r.colour end },
+      { "", nil, function(r) return r.note, GREY end },
+    },
+    rows = function()
+      local out = {}
+      local function row(key, label, value, note, more)
+        local r = more or {}
+        r.key, r.label, r.value, r.note = key, label, value, note
+        out[#out + 1] = r
+      end
+      local function onOff(on) return on and "on" or "off", on and GREEN or GREY end
+      local value, colour = onOff(ns.Setting("announce"))
+      row("announce", "Chat lines", value, "news of orders, and each mail or trade recorded", {
+        colour = colour,
+        toggle = function()
+          ns.SetSetting("announce", not ns.Setting("announce"))
+          return "chat lines " .. (ns.Setting("announce") and "on" or "off")
+        end,
+      })
+      value, colour = onOff(ns.Minimap.IsShown())
+      row("minimap", "Minimap button", value, "click it to open Alembic; drag it round the minimap", {
+        colour = colour,
+        toggle = function()
+          ns.Minimap.SetShown(not ns.Minimap.IsShown())
+          return "minimap button " .. (ns.Minimap.IsShown() and "shown" or "hidden")
+        end,
+      })
+      local names = ns.Orders.CrafterList()
+      row("crafters", "Guild's crafters", names and table.concat(names, ", ") or "every alchemist",
+        names and "named in the guild information" or "none named. In the guild information:  Alchemists: Firstname Lastname, ...")
+      row("version", "Version", ns.Comm.Version() or "from source", "you're told in chat when a guildmate has a newer one")
+      if ns.Orders.IsCrafter() then
+        local function list(kind, label, map, note)
+          local sorted = {}
+          for name in pairs(map) do sorted[#sorted + 1] = name end
+          table.sort(sorted)
+          for _, name in ipairs(sorted) do
+            row(kind .. "." .. name, label, name, note(name, map[name]), { remove = function() return kind, name end })
+          end
+        end
+        list("bank", "Bank", ns.Db().banks, function(name)
+          local stock = ns.Db().stock[name]
+          return stock and ("counts as your stock, as of " .. ns.Ago(ns.Now() - stock.at)) or "not seen with Alembic yet"
+        end)
+        list("alias", "Alt", ns.Db().alias, function(_, main) return "mail and orders count as " .. main .. "'s" end)
+        list("track", "Tracked", ns.Db().tracked, function() return "a ledger kept without an order" end)
+      end
+      return out
+    end,
+    buttons = {
+      { "Sync now", 90, function()
+        return select(2, ns.Commands.Sync()) .. " for anything your board is missing"
+      end, function() return true end },
+      { "On / off", 80, function(r) return r.toggle() end, function(r) return r ~= nil and r.toggle ~= nil end, keep = true },
+      { "Remove", 80, function(r)
+        local kind, name = r.remove()
+        if kind == "bank" then return select(2, ns.Commands.Bank(name)) end
+        if kind == "alias" then return select(2, ns.Commands.Alias(name)) end
+        ns.Db().tracked[name] = nil
+        ns.Changed()
+        return "no longer keeping a ledger for " .. name
+      end, function(r) return r ~= nil and r.remove ~= nil end },
     },
   },
 }
@@ -939,9 +1028,13 @@ function Window.Refresh()
     right = right - b:GetWidth() - 6
   end
   for _, w in ipairs(frame.raidWidgets) do w:SetShown(t.raids == true) end
+  frame.raidMore:ClearAllPoints()
+  frame.raidMore:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", right - 10, PAD)
   frame.raidCount:SetText("Raids to cover: " .. ns.Setting("raids"))
-  frame.entry:SetShown(t.placeholder ~= nil)
-  frame.entry.placeholder:SetText(t.placeholder or "")
+  local placeholder = t.placeholder
+  if type(placeholder) == "function" then placeholder = placeholder() end
+  frame.entry:SetShown(placeholder ~= nil)
+  frame.entry.placeholder:SetText(placeholder or "")
   frame.entry.placeholder:SetShown((frame.entry:GetText() or "") == "")
   draw()
 end
@@ -958,6 +1051,7 @@ end
 
 local function selectTab(key)
   state.tab, state.offset, state.selected, state.message, state.filter = key, 0, nil, nil, ""
+  state.forgetting = nil
   expand(nil)
   if frame then frame.entry:SetText("") end
   Window.Refresh()
@@ -1342,7 +1436,7 @@ local function create()
       local row = selected()
       if not self.spec or (not row and not self.spec[4]) then return end
       state.message = self.spec[3](row)
-      if not tab().detail then state.selected = nil end -- an opened order stays open
+      if not tab().detail and not self.spec.keep then state.selected = nil end -- an opened order stays open
       ns.Ledger.Invalidate()
       Window.Refresh()
     end)
@@ -1358,11 +1452,11 @@ local function create()
     return function() ns.SetSetting("raids", math.max(1, math.min(20, ns.Setting("raids") + by))) end
   end
   frame.raidCount = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  frame.raidCount:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -PAD - 56, -46)
-  frame.raidLess = button(frame, "-", 24, raids(-1))
-  frame.raidLess:SetPoint("LEFT", frame.raidCount, "RIGHT", 6, 0)
+  -- In the foot, left of the tab's buttons (Refresh places the "+"): the tabs can fill the top.
   frame.raidMore = button(frame, "+", 24, raids(1))
-  frame.raidMore:SetPoint("LEFT", frame.raidLess, "RIGHT", 2, 0)
+  frame.raidLess = button(frame, "-", 24, raids(-1))
+  frame.raidLess:SetPoint("RIGHT", frame.raidMore, "LEFT", -2, 0)
+  frame.raidCount:SetPoint("RIGHT", frame.raidLess, "LEFT", -6, 0)
   frame.raidWidgets = { frame.raidCount, frame.raidLess, frame.raidMore }
 
   ns.Skin.OnChange(function()
@@ -1405,6 +1499,13 @@ end
 function Window.Toggle()
   if not frame then create() end
   frame:SetShown(not frame:IsShown())
+end
+
+-- Opens the window on a tab.
+function Window.Open(key)
+  if not frame then create() end
+  frame:Show()
+  selectTab(key)
 end
 
 -- For tests: the rows on show, as text.

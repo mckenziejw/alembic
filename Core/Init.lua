@@ -40,6 +40,7 @@ function ns.Db()
     db.wants = db.wants or {} -- [alchemist of yours] = { at, items = { [itemID] = n } }: what they're short of on them (Catalog.Wants)
     db.banks = db.banks or {} -- [character] = true: characters of yours whose stock counts as yours (/alem bank)
     db.tracked = db.tracked or {} -- [name] = true: someone outside the guild you keep a ledger for
+    db.minimap = db.minimap or { hide = false, minimapPos = 215 } -- the minimap button, as LibDBIcon keeps it
     -- Before this, characters were known by first name alone, so two sharing one were one person,
     -- and orders had a different shape. Nothing saved then can be told apart now: the board, the
     -- menus and whose characters are whose start again. Your books and kit are kept.

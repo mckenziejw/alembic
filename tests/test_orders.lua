@@ -171,7 +171,7 @@ test("picking it up tells the raider which mats to mail", function()
   eq(table.concat(ns.Orders.Crafters(o), "+"), "Alch", "by Alch")
   eq(ns.Orders.Short(o)[GROMSBLOOD], 60, "gromsblood to send")
   eq(ns.Orders.Short(o)[LOTUS], 2, "lotus to send")
-  eq(ns.Orders.Short(o)[8925], nil, "no vials")
+  eq(ns.Orders.Short(o)[8925], 7, "and the vials: two flasks, five elixirs")
   check(chatText():find("Alch picked up your order", 1, true), chatText())
   check(chatText():find("Mail them: 60 Gromsblood", 1, true), chatText())
   -- and the other alchemist can no longer take it
@@ -196,7 +196,7 @@ test("the alchemist collecting the mats shows on the raider's order", function()
   eq(ns.Orders.Short(o)[13465], 10, "and the elixirs' silversage")
   -- the rest arrives, with the mats for the three elixirs Alch sent before any came
   as(alch)
-  client.mail = { { sender = "Thrall", subject = "", items = { { LOTUS, 2 }, { 13465, 16 }, { 13466, 16 } } } }
+  client.mail = { { sender = "Thrall", subject = "", items = { { LOTUS, 2 }, { 13465, 16 }, { 13466, 16 }, { 8925, 10 } } } }
   fire("MAIL_INBOX_UPDATE")
   client.chat = {}
   AutoLootMailItem(1)
@@ -466,7 +466,7 @@ test("two characters who share a first name are two people", function()
   local ns = main.ns
   assert(ns.Orders.Claim(o.id))
   eq(ns.Orders.Get(o.id).makers[TITANS], "Vex Ashfall", "picked up under the whole name")
-  client.mail = { { sender = "Vex Emberly", subject = "mats", items = { { GROMSBLOOD, 20 }, { GROMSBLOOD, 10 }, { OIL, 10 } } } }
+  client.mail = { { sender = "Vex Emberly", subject = "mats", items = { { GROMSBLOOD, 20 }, { GROMSBLOOD, 10 }, { OIL, 10 }, { 8925, 1 } } } }
   fire("MAIL_INBOX_UPDATE")
   AutoLootMailItem(1)
   flush()
@@ -597,5 +597,65 @@ test("whoever is behind hears that a newer version is out, once", function()
   end
   eq(said["Version New"], "V;0.10.1", "the new one said its version")
   eq(said["Version Dev"], nil, "the one from source never does")
+  eq(#client.errors, 0, "nothing broke")
+end)
+
+test("the guild information can name the crafters; with none named, every alchemist is one", function()
+  local function menuBy(w)
+    local by = {}
+    for _, m in ipairs(as(w).Orders.Menu()) do by[m.item] = table.concat(m.crafters, "+") end
+    return by
+  end
+  local function tell(text)
+    client.guildInfo = text
+    for _, w in ipairs({ alch, brew, thrall }) do
+      as(w)
+      fire("GUILD_ROSTER_UPDATE")
+    end
+  end
+  for _, w in ipairs({ alch, brew, thrall }) do w.online = true end
+  -- nothing about Alembic in it: as before
+  tell("Raids Wed and Sun.\nBe on time.")
+  eq(as(thrall).Orders.CrafterList(), nil, "nobody named")
+  check(menuBy(thrall)[TITANS]:find("Alch+Brew", 1, true), "both on the menu")
+  check(as(alch).Orders.IsCrafter(), "Alch an alchemist")
+  -- a line naming one of them
+  client.chat = {}
+  tell("Raids Wed and Sun.\nalchemists: brew , Someone Else\nBe on time.")
+  eq(table.concat(as(thrall).Orders.CrafterList(), "+"), "Brew+Someone Else", "the names, tidied")
+  local by = menuBy(thrall)
+  eq(by[TITANS], "Brew", "only Brew makes the flask now")
+  check(not (by[MONGOOSE] or ""):find("Alch", 1, true), "and Alch is off the elixir too")
+  eq(table.concat(as(thrall).Orders.Makers({ [TITANS] = 1 }), "+"), "Brew", "Brew alone can make an order of it")
+  check(not as(alch).Orders.IsCrafter(), "Alch is no longer a crafter")
+  check(as(brew).Orders.IsCrafter(), "Brew is")
+  check(chatText():find("you aren't one, so you're not on the menu", 1, true), chatText())
+  local o = assert(as(thrall).Orders.Place({ [TITANS] = 1 }))
+  as(alch)
+  flush()
+  check(not alch.ns.Orders.CanClaim(alch.ns.Orders.Get(o.id)), "nothing for Alch to pick up")
+  local ok, why = alch.ns.Orders.Claim(o.id)
+  eq(ok, nil, "and picking up is refused")
+  check(why:find("names its crafters", 1, true), why)
+  client.chat = {}
+  SlashCmdList.ALEMBIC("crafters")
+  check(chatText():find("your guild's crafters, from its guild information: Brew, Someone Else", 1, true), chatText())
+  check(chatText():find("not seen with Alembic and an Alchemy recipe yet: Someone Else", 1, true), chatText())
+  as(brew)
+  flush()
+  assert(brew.ns.Orders.Claim(o.id))
+  -- a first name alone will do for someone with a surname
+  eq(as(thrall).Orders.Designated("Brew Mash"), true, "by first name")
+  eq(thrall.ns.Orders.Designated("Alch Mash"), false, "and not otherwise")
+  -- the text not being there yet changes nothing; the line going does
+  tell("")
+  check(not as(alch).Orders.IsCrafter(), "no text is no news")
+  tell("Raids Wed and Sun.")
+  check(as(alch).Orders.IsCrafter(), "Alch is back")
+  check(menuBy(thrall)[MONGOOSE]:find("Alch", 1, true), "with the elixir")
+  client.chat = {}
+  SlashCmdList.ALEMBIC("crafters")
+  check(chatText():find("names no crafters", 1, true), chatText())
+  client.guildInfo = nil
   eq(#client.errors, 0, "nothing broke")
 end)

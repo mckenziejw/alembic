@@ -122,6 +122,63 @@ local function sameSet(a, b)
   return true
 end
 
+-- Designated crafters ----------------------------------------------------------------------------
+-- A guild can name who takes orders in its guild information, which only those it lets can edit:
+--   Alchemists: Vex Ashfall, Brew Mash
+-- (one such line or several, however capitalised; a first name alone will do). Only the alchemists named are on the
+-- menu and can pick orders up. With no such line, every alchemist is.
+local designated -- nil when the guild names nobody; else { names = { sorted }, set = { [name] = true } }
+
+local function parseCrafters(text)
+  local out
+  for line in text:gmatch("[^\r\n]+") do
+    local _, colon = line:lower():find("^%s*alchemists?%s*:")
+    local names = colon and line:sub(colon + 1)
+    if names then
+      out = out or { names = {}, set = {} }
+      for name in names:gmatch("[^,;]+") do
+        name = ns.Name(name)
+        if name and not out.set[name] then
+          out.set[name] = true
+          out.names[#out.names + 1] = name
+        end
+      end
+    end
+  end
+  if not out or #out.names == 0 then return nil end -- a line naming nobody shuts nobody out
+  table.sort(out.names)
+  return out
+end
+
+-- Whether someone (you, with no name) may take orders: named by the guild, or the guild names nobody.
+function Orders.Designated(name)
+  if not designated then return true end
+  name = name or ns.Me()
+  return designated.set[name] == true or designated.set[name:match("^%S+")] == true
+end
+
+-- The names the guild gives, sorted; nil when it gives none.
+function Orders.CrafterList()
+  return designated and designated.names
+end
+
+local told -- that you know Alchemy but aren't named: once a session
+function Orders.ReadCrafters()
+  local get = GetGuildInfoText or (C_GuildInfo and C_GuildInfo.GetGuildInfoText)
+  local ok, text = pcall(function() return get and get() end)
+  -- No text is no news: the game hands it over a while after logging in.
+  if not ok or type(text) ~= "string" or text == "" then return end
+  local now = parseCrafters(text)
+  if (designated and table.concat(designated.names, ",")) == (now and table.concat(now.names, ",")) then return end
+  designated = now
+  if now and not told and ns.Identified() and ns.Db().menus[ns.Me()] and not Orders.Designated() then
+    told = true
+    ns.Print("your guild names its crafters (" .. table.concat(now.names, ", ")
+      .. ") and you aren't one, so you're not on the menu. /alem crafters says more.")
+  end
+  ns.Changed()
+end
+
 -- Tells the guild what you can make, when that has changed.
 function Orders.PublishMenu()
   if not ns.Identified() then return end -- not under half a name
@@ -142,14 +199,14 @@ end
 
 function Orders.IsCrafter(name)
   local menu = ns.Db().menus[name or ns.Me()]
-  return menu ~= nil and next(menu.items) ~= nil and ns.Now() - menu.rev < MENU_LIFE
+  return menu ~= nil and next(menu.items) ~= nil and ns.Now() - menu.rev < MENU_LIFE and Orders.Designated(name)
 end
 
 -- Everything on the menu: { item, name, crafters = { names }, mine }, by name.
 function Orders.Menu()
   local byItem, out, me = {}, {}, ns.Me()
   for crafter, menu in pairs(ns.Db().menus) do
-    if ns.Now() - menu.rev < MENU_LIFE then
+    if ns.Now() - menu.rev < MENU_LIFE and Orders.Designated(crafter) then
       for item in pairs(menu.items) do
         local row = byItem[item]
         if not row then
@@ -247,7 +304,7 @@ end
 function Orders.CanClaim(o, only)
   if not (o and Orders.Active(o)) then return false end
   local mine = ns.Db().menus[ns.Me()]
-  if not mine then return false end
+  if not mine or not Orders.Designated() then return false end
   for item in pairs(o.items) do
     if (not only or item == only) and not o.makers[item] and mine.items[item] then return true end
   end
@@ -280,7 +337,7 @@ end
 function Orders.Makers(items)
   local out = {}
   for crafter, menu in pairs(ns.Db().menus) do
-    local all = ns.Now() - menu.rev < MENU_LIFE
+    local all = ns.Now() - menu.rev < MENU_LIFE and Orders.Designated(crafter)
     for item in pairs(items) do
       if not menu.items[item] then all = false end
     end
@@ -357,6 +414,7 @@ function Orders.Claim(id, only)
   if not o then return nil, "no such order" end
   if not Orders.Active(o) then return nil, "it's " .. o.status end
   local me, mine = ns.Me(), ns.Db().menus[ns.Me()]
+  if not Orders.Designated() then return nil, "your guild names its crafters, and you aren't one (/alem crafters)" end
   local took, cant, taken = 0, nil, nil
   for item in pairs(o.items) do
     if not only or item == only then
@@ -592,8 +650,16 @@ ns.On("PLAYER_LOGIN", function()
   for name, menu in pairs(db.menus) do
     if type(menu) ~= "table" or type(menu.items) ~= "table" then db.menus[name] = nil end
   end
+  -- The guild information comes with the roster, some moments after it's asked for.
+  local roster = C_GuildInfo and C_GuildInfo.GuildRoster or GuildRoster
+  if roster then pcall(roster) end
+  Orders.ReadCrafters()
+  C_Timer.After(5, Orders.ReadCrafters)
   ns.OnIdentified(function()
     Orders.PublishMenu()
     C_Timer.After(5, Orders.PublishMenu) -- and again once the game has had a moment (Core/Catalog.lua)
   end)
 end)
+
+ns.On("GUILD_ROSTER_UPDATE", function() Orders.ReadCrafters() end)
+ns.On("GUILD_UPDATE", function() Orders.ReadCrafters() end)

@@ -235,6 +235,8 @@ function fire(event, ...)
 end
 
 UIParent = new("Frame", "UIParent")
+Minimap = new("Frame", "Minimap")
+function GetCursorPosition() return client.cursor and client.cursor[1] or 0, client.cursor and client.cursor[2] or 0 end
 UISpecialFrames = {}
 SlashCmdList = {}
 
@@ -522,6 +524,7 @@ end
 client.guild = {} -- member names, as the roster gives them: "Name-Realm"
 function GetNumGuildMembers() return #client.guild end
 function GetGuildRosterInfo(i) return client.guild[i] end
+function GetGuildInfoText() return client.guildInfo or "" end
 
 -- Auctionator ---------------------------------------------------------------------------------
 

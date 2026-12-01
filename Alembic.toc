@@ -3,6 +3,8 @@
 ## Notes: A guild order board for consumables: order from what your alchemists can make, see which mats to send, and track it to delivery.
 ## Version: @project-version@
 ## SavedVariables: AlembicDB
+## IconTexture: Interface\Icons\Trade_Alchemy
+## AddonCompartmentFunc: Alembic_OnAddonCompartmentClick
 ## OptionalDeps: Auctionator, EllesmereUI
 ## X-Curse-Project-ID: 1843230
 
@@ -16,4 +18,5 @@ Core\Plan.lua
 Core\Capture.lua
 Core\Commands.lua
 UI\Skin.lua
+UI\Minimap.lua
 UI\Window.lua
