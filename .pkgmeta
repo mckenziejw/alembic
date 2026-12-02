@@ -5,6 +5,7 @@ ignore:
   - tests
   - tools
   - media
+  - docs
   - README.md
 
 manual-changelog:
