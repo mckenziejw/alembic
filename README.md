@@ -178,13 +178,13 @@ characters unless one of them has an order with you.
 ## For officers
 
 A guild can keep the menu and the board to its designated crafters: write `alchemist` anywhere in
-each one's officer note. Capitals don't matter.
+each one's guild note (the public note, not the officer note). Capitals don't matter.
 
 Only the alchemists so marked are then on the menu and can pick orders up. With nobody marked,
 every alchemist with the addon counts. `/alem crafters` shows who is named.
 
-Ranks that can't read officer notes hear the list from a guildmate's copy that can, so at least one
-member who reads them needs the addon.
+Whoever can edit a member's public note can add or remove the mark, so set the guild's rank
+permissions accordingly.
 
 ## Slash commands
 

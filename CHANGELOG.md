@@ -1,5 +1,10 @@
 # Alembic
 
+## v0.2.4
+
+- A guild names its crafters by writing `alchemist` in their guild note, the public one every
+  member can read, not the officer note.
+
 ## v0.2.3
 
 - The optional repeat reminder of mats owed comes every four hours, not every half hour. No

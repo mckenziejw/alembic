@@ -127,7 +127,7 @@ local function help()
   ns.Print("  Everything below is also in the window, most of it on the Settings tab (/alem settings).")
   ns.Print("  /alem sync - ask the guild for anything your board is missing. /alem announce on|off - chat lines")
   ns.Print("  /alem minimap - show or hide the minimap button")
-  ns.Print("  /alem crafters - who the guild names as its crafters (\"alchemist\" in their officer note)")
+  ns.Print("  /alem crafters - who the guild names as its crafters (\"alchemist\" in their guild note)")
   ns.Print("For alchemists, to correct the books (mail and trades with people who ordered are recorded on their own):")
   ns.Print("  /alem in|out <name> <n> <item>[, ...] - mats or consumables handed over some other way")
   ns.Print("  /alem gold <name> <amount> - coin they paid you (negative: you paid them)")
@@ -200,7 +200,7 @@ SlashCmdList.ALEMBIC = function(input)
     ns.Orders.ReadCrafters()
     local names = ns.Orders.CrafterList()
     if names then
-      ns.Print("your guild's crafters, from its officer notes: " .. table.concat(names, ", "))
+      ns.Print("your guild's crafters, from its guild notes: " .. table.concat(names, ", "))
       local absent = {}
       for _, name in ipairs(names) do
         local found = false
@@ -213,7 +213,7 @@ SlashCmdList.ALEMBIC = function(input)
       if ns.Db().menus[ns.Me()] and not ns.Orders.Designated() then ns.Print("you aren't named, so you're not on the menu") end
     else
       ns.Print("your guild names no crafters, so every alchemist with Alembic is on the menu.")
-      ns.Print("To name one, an officer writes \"alchemist\" in their officer note.")
+      ns.Print("To name one, write \"alchemist\" in their guild note (the public one).")
     end
   elseif cmd == "craft" then
     -- For a macro or key binding: each press makes the next consumable you have the mats for.

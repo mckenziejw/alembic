@@ -627,7 +627,7 @@ local TABS = {
       })
       local names = ns.Orders.CrafterList()
       row("crafters", "Guild's crafters", names and table.concat(names, ", ") or "every alchemist",
-        names and "marked in the officer notes" or "none named. To name one, write \"alchemist\" in their officer note")
+        names and "marked in the guild notes" or "none named. To name one, write \"alchemist\" in their guild note")
       row("version", "Version", ns.Comm.Version() or "from source", "you're told in chat when a guildmate has a newer one")
       if ns.Orders.IsCrafter() then
         local function list(kind, label, map, note, remove)

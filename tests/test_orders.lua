@@ -600,22 +600,19 @@ test("whoever is behind hears that a newer version is out, once", function()
   eq(#client.errors, 0, "nothing broke")
 end)
 
-test("officer notes name the crafters, for those who can't read them too; with none named, every alchemist is one", function()
+test("guild notes name the crafters; with none named, every alchemist is one", function()
   local function menuBy(w)
     local by = {}
     for _, m in ipairs(as(w).Orders.Menu()) do by[m.item] = table.concat(m.crafters, "+") end
     return by
   end
-  -- Only Brew's rank reads officer notes: the others hear the list from Brew's copy.
   local function tell(notes)
     client.notes = notes
     for _, w in ipairs({ alch, brew, thrall }) do
       as(w)
-      client.seesNotes = w == brew
       fire("GUILD_ROSTER_UPDATE")
     end
     flush()
-    client.seesNotes = nil
   end
   for _, w in ipairs({ alch, brew, thrall }) do w.online = true end
   client.guild = { "Alch", "Brew", "Thrall", "Someone Else-Realm 4 PvP" }
@@ -626,9 +623,12 @@ test("officer notes name the crafters, for those who can't read them too; with n
   check(as(alch).Orders.IsCrafter(), "Alch an alchemist")
   -- a line naming one of them
   client.chat = {}
-  tell({ Alch = "main tank", Brew = "Guild Alchemist, dkp 12", ["Someone Else-Realm 4 PvP"] = "alchemist" })
-  eq(table.concat(as(brew).Orders.CrafterList(), "+"), "Brew+Someone Else", "the names, as Brew reads them")
-  eq(table.concat(as(thrall).Orders.CrafterList(), "+"), "Brew+Someone Else", "and as Thrall, who can't, hears them")
+  -- an officer note saying so names nobody: only the public one counts
+  client.officerNotes = { Alch = "alchemist" }
+  tell({ Alch = "main tank" })
+  eq(as(thrall).Orders.CrafterList(), nil, "still nobody named")
+  tell({ Alch = "main tank", Brew = "Main (Alchemist)", ["Someone Else-Realm 4 PvP"] = "alchemist" })
+  eq(table.concat(as(thrall).Orders.CrafterList(), "+"), "Brew+Someone Else", "the names, tidied")
   local by = menuBy(thrall)
   eq(by[TITANS], "Brew", "only Brew makes the flask now")
   check(not (by[MONGOOSE] or ""):find("Alch", 1, true), "and Alch is off the elixir too")
@@ -645,7 +645,7 @@ test("officer notes name the crafters, for those who can't read them too; with n
   check(why:find("names its crafters", 1, true), why)
   client.chat = {}
   SlashCmdList.ALEMBIC("crafters")
-  check(chatText():find("your guild's crafters, from its officer notes: Brew, Someone Else", 1, true), chatText())
+  check(chatText():find("your guild's crafters, from its guild notes: Brew, Someone Else", 1, true), chatText())
   check(chatText():find("not seen with Alembic and an Alchemy recipe yet: Someone Else", 1, true), chatText())
   as(brew)
   flush()
@@ -659,21 +659,17 @@ test("officer notes name the crafters, for those who can't read them too; with n
   tell({})
   check(not as(alch).Orders.IsCrafter(), "no roster is no news")
   client.guild, client.notes = roster, notes
-  -- a list sent by someone who can't have read it is put right by a copy that can
-  as(brew)
-  client.seesNotes = true
-  brew.ns.Comm.Receive("D;crafters;" .. (brew.ns.Db().crafters.rev + 5) .. ";1;1;c;Alch", "Thrall")
-  eq(table.concat(brew.ns.Orders.CrafterList(), "+"), "Brew+Someone Else", "Brew goes by the notes")
-  flush()
-  client.seesNotes = nil
-  eq(table.concat(as(thrall).Orders.CrafterList(), "+"), "Brew+Someone Else", "and says so")
+  -- a list passed round by a v0.2.3 copy isn't heard
+  as(thrall)
+  thrall.ns.Comm.Receive("D;crafters;" .. (thrall.ns.Now() + 5) .. ";1;1;c;Alch", "Brew")
+  eq(table.concat(thrall.ns.Orders.CrafterList(), "+"), "Brew+Someone Else", "Thrall goes by the notes")
   tell({ Alch = "main tank" })
   check(as(alch).Orders.IsCrafter(), "Alch is back")
   check(menuBy(thrall)[MONGOOSE]:find("Alch", 1, true), "with the elixir")
   client.chat = {}
   SlashCmdList.ALEMBIC("crafters")
   check(chatText():find("names no crafters", 1, true), chatText())
-  client.guild, client.notes = {}, {}
+  client.guild, client.notes, client.officerNotes = {}, {}, {}
   eq(#client.errors, 0, "nothing broke")
 end)
 

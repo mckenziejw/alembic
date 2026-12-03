@@ -47,7 +47,7 @@ function ns.Db()
     db.tracked = db.tracked or {} -- [name] = true: someone outside the guild you keep a ledger for
     db.mailed = db.mailed or {} -- [raider of yours] = { [alchemist] = { [reagent] = { n, short, at } } }: mats in the mail (Orders.InMail)
     db.received = db.received or {} -- [order id] = { [itemID] = n }: what you've collected of your own orders (Orders.Collected)
-    -- db.crafters: { rev, names = { sorted } }, who the guild names as its crafters (Core/Orders.lua); nil until heard
+    -- db.crafters: { rev, names = { sorted } }, who the guild names as its crafters (Core/Orders.lua); nil until the roster is read
     db.inbox = db.inbox or {} -- [character] = { at, by = { [sender] = { [itemID] = n } } }: players' mail in its mailbox, as last seen open (Core/Capture.lua)
     db.waiting = db.waiting or {} -- [alchemist] = { rev, by = { [raider] = { [reagent] = n } } }: mats in their mailbox, as they tell it (Core/Orders.lua)
     db.arrived = db.arrived or {} -- [order id] = when you heard it was sent: until you collect it (Core/Todo.lua)

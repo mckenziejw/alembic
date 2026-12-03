@@ -680,7 +680,7 @@ test("the Settings tab does what the slash commands do", function()
   client.notes = { Tester = "Alchemist", ["Brew-Mash"] = "alchemist, alt of Tester" }
   fire("GUILD_ROSTER_UPDATE")
   text = tabText("settings")
-  check(text:find("Guild's crafters | Brew Mash, Tester | marked in the officer notes", 1, true), text)
+  check(text:find("Guild's crafters | Brew Mash, Tester | marked in the guild notes", 1, true), text)
   client.notes = {}
   fire("GUILD_ROSTER_UPDATE")
   check(tabText("settings"):find("Guild's crafters | every alchemist | ", 1, true), tabText("settings"))

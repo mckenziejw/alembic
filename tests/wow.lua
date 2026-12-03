@@ -544,13 +544,13 @@ end
 
 client.guild = {} -- member names, as the roster gives them: "Name-Realm"
 function GetNumGuildMembers() return #client.guild end
-client.notes = {} -- officer notes, by the name the roster gives
+client.notes = {} -- guild notes (the public ones), by the name the roster gives
+client.officerNotes = {} -- and officer notes, which only some ranks are shown
 function GetGuildRosterInfo(i)
   local name = client.guild[i]
   if not name then return nil end
-  return name, nil, nil, nil, nil, nil, "", client.seesNotes ~= false and client.notes[name] or ""
+  return name, nil, nil, nil, nil, nil, client.notes[name] or "", client.officerNotes[name] or ""
 end
-function CanViewOfficerNote() return client.seesNotes ~= false end
 
 -- Auctionator ---------------------------------------------------------------------------------
 
