@@ -1,16 +1,17 @@
 -- What's waiting on you: mats to mail, consumables to collect, and for an alchemist orders to pick
 -- up, craft and send. The window lists it (its To do tab), the minimap button counts it, and the
--- mats you owe are brought up again every so often.
+-- mats you owe are brought up again every few hours, if you ask.
 local _, ns = ...
 local Todo = {}
 ns.Todo = Todo
 
 local ARRIVED_LIFE = 7 * 86400 -- how long "collect it from your mailbox" stays up unanswered
-local EVERY = 30 * 60 -- seconds between reminders of mats owed
+local EVERY = 4 * 3600 -- seconds between reminders of mats owed
 
 -- Everything to do, most pressing first, then what you're only waiting on:
 --   { key, text, kind, tab (where it's dealt with), order (to open there), wait (nothing to do yet),
 --     who, mats (kind "mail": to whom, and what) }
+-- Kinds: mail, collect, send, craft, fetch (a raider's mats are in your mailbox), claim, bank.
 function Todo.List()
   local out, waits, me = {}, {}, ns.Me()
   local function add(list, item)
@@ -77,8 +78,16 @@ function Todo.List()
           text = string.format("Craft for %s: %s", who, (ns.Catalog.List(b.craft, 5))) })
       end
       if next(b.unpaid) then
-        add(waits, { key = "unpaid." .. who, kind = "unpaid", tab = "board", order = id, wait = true,
-          text = string.format("Waiting on %s's mats: %s", who, (ns.Catalog.List(b.unpaid, 5))) })
+        local a = ns.Ledger.Account(who)
+        local there, rest = ns.Capture.Cover(who, a and a.short)
+        if next(there) and not next(rest) then
+          add(out, { key = "fetch." .. who, kind = "fetch", tab = "board", order = id,
+            text = string.format("%s's mats are in your mailbox: %s", who, (ns.Catalog.List(there, 5))) })
+        else
+          add(waits, { key = "unpaid." .. who, kind = "unpaid", tab = "board", order = id, wait = true,
+            text = string.format(next(there) and "Waiting on %s's mats (some are in your mailbox): %s" or "Waiting on %s's mats: %s",
+              who, (ns.Catalog.List(next(there) and rest or b.unpaid, 5))) })
+        end
       end
     end
     local waiting = ns.Orders.List(function(o) return ns.Orders.CanClaim(o) end)
@@ -126,6 +135,7 @@ local last -- GetTime() of the last reminder
 
 local function busy()
   if InCombatLockdown and InCombatLockdown() then return true end
+  if IsInRaid and IsInRaid() then return true end -- in a raid group, wherever you are
   if IsInInstance then
     local inside, kind = IsInInstance()
     if inside and (kind == "raid" or kind == "party" or kind == "pvp" or kind == "arena") then return true end
@@ -172,7 +182,7 @@ ns.On("PLAYER_LOGIN", function()
   -- Once the guild has had a moment to say what changed while you were away.
   ns.OnIdentified(function()
     C_Timer.After(20, function()
-      if not last then Todo.Remind() end
+      if not last and not busy() then Todo.Remind() end
     end)
   end)
   if C_Timer.NewTicker then C_Timer.NewTicker(60, Todo.Tick) end

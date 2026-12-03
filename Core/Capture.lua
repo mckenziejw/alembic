@@ -160,12 +160,64 @@ local function took(m, items, money)
   announce(who, "mail from", rest, money)
 end
 
+-- Mats left in the mailbox -------------------------------------------------------------------------
+-- Bags are small: a raider's mats may sit in the mailbox until it's time to craft. They aren't in
+-- the books until taken, but what the mailbox held when last open is written down by sender, so
+-- the window can say the mats have come.
+
+local function noteInbox()
+  if not (ns.Identified() and GetInboxHeaderInfo and GetInboxItem) then return end
+  local by = {}
+  for i = 1, (GetInboxNumItems and GetInboxNumItems() or 0) do
+    local _, _, sender, _, _, cod, _, itemCount, _, wasReturned, _, canReply, isGM = GetInboxHeaderInfo(i)
+    local named = type(sender) == "string" and sender ~= "" and sender ~= UNKNOWNOBJECT and sender ~= UNKNOWN
+    local theirs = named and not isGM and not wasReturned and canReply ~= false and not (cod and cod > 0)
+      and not (GetInboxInvoiceInfo and GetInboxInvoiceInfo(i))
+    local who = theirs and (itemCount or 0) > 0 and ns.Name(sender)
+    if who then
+      by[who] = by[who] or {}
+      for slot = 1, RECEIVE do
+        local _, id, _, count = GetInboxItem(i, slot)
+        if id then by[who][id] = (by[who][id] or 0) + (count or 1) end
+      end
+    end
+  end
+  ns.Db().inbox[ns.Me()] = { at = ns.Now(), by = by }
+  ns.Orders.PublishWaiting() -- so whoever sent them sees they've come
+end
+
+-- What someone (their alts counted) has in this character's mailbox, as last seen open.
+function Capture.Waiting(who)
+  local out = {}
+  local seen = ns.Db().inbox[ns.Me()]
+  who = ns.Main(who)
+  if not (seen and who) then return out end
+  for sender, items in pairs(seen.by) do
+    if ns.Main(sender) == who then
+      for item, n in pairs(items) do out[item] = (out[item] or 0) + n end
+    end
+  end
+  return out
+end
+
+-- Of the mats someone is short of: what's in your mailbox to collect, and what isn't anywhere yet.
+function Capture.Cover(who, short)
+  local waiting, there, rest = Capture.Waiting(who), {}, {}
+  for item, n in pairs(short or {}) do
+    local have = math.min(n, waiting[item] or 0)
+    if have > 1e-6 then there[item] = have end
+    if n - have > 1e-6 then rest[item] = n - have end
+  end
+  return there, rest
+end
+
 -- The inbox as last drawn: by the time a take is seen, the client may have emptied the mail.
 local inbox = {}
 ns.On("MAIL_INBOX_UPDATE", function()
   local seen = {}
   for i = 1, (GetInboxNumItems and GetInboxNumItems() or 0) do seen[i] = readMail(i) end
   inbox = seen
+  noteInbox()
 end)
 ns.On("MAIL_CLOSED", function() inbox = {} end)
 

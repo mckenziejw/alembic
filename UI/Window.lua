@@ -22,9 +22,20 @@ local AMBER = { 1, 0.8, 0.3 }
 local frame
 local rowFrames, headers = {}, {}
 -- expanded: the consumable opened on the menu. basket: { [itemID] = how many }.
-local state = { tab = "menu", offset = 0, rows = {}, selected = nil, expanded = nil, message = nil, basket = {}, filter = "" }
+local state = { tab = "menu", offset = 0, rows = {}, selected = nil, expanded = nil, message = nil, basket = {}, filter = "",
+  views = {} } -- views: [tab] = which of its views is up
 local expand -- function(item): opens a consumable on the menu, or with nil shuts the one open
 local selectTab
+local reveal -- function(key, extra): scrolls so a row and the extra rows under it show
+
+-- Which of a tab's views is up: its key and its spec; nil for a tab without any.
+local function viewOf(t)
+  if not t.views then return nil end
+  for _, v in ipairs(t.views) do
+    if v[1] == state.views[t.key] then return v[1], v end
+  end
+  return t.views[1][1], t.views[1]
+end
 
 -- The items the menu narrows to for this character's class (Data/Classes.lua): nil when none are listed.
 local function classSet()
@@ -50,6 +61,8 @@ end
 --   crafter    only alchemists see the tab (or, on a button, the button)
 --   help       what the tab is for and what to do on it, shown under the tabs
 --   icons      rows have an item: its icon goes before the first column
+--   views      { { key, title, empty }, ... }: the tab shows one of these at a time, chosen by
+--              buttons at the foot; rows(view) is told which
 -- A column may put a button on each row: action(row) -> its label (nil: none), run(row) -> message.
 
 local function matsCell(a)
@@ -57,14 +70,22 @@ local function matsCell(a)
     if next(a.received) or a.openUnits > 0 then return "all in", GREEN end
     return "", GREY
   end
-  local _, kinds = ns.Catalog.List(a.short)
-  return kinds == 1 and (ns.Catalog.List(a.short)) or (kinds .. " kinds short"), RED
+  -- Sent and waiting in your mailbox isn't short, only not collected yet.
+  local there, rest = ns.Capture.Cover(a.who, a.short)
+  if next(there) and not next(rest) then return "in your mailbox", AMBER end
+  local _, kinds = ns.Catalog.List(rest)
+  return kinds == 1 and (ns.Catalog.List(rest)) or (kinds .. " kinds short"), RED
 end
 
 local function statusCell(o)
   local text = ns.Orders.StatusText(o)
   -- Yours, and all collected, though the alchemist's copy hasn't said it's sent yet.
   if ns.Orders.Active(o) and ns.Orders.AllGot(o) then return "received", GREEN end
+  -- One you're making, whose mats have come and sit in your mailbox.
+  if ns.Orders.Working(o) then
+    local there, rest = ns.Capture.Cover(o.who, ns.Orders.Short(o, ns.Me()))
+    if next(there) and not next(rest) then return "mats in your mailbox", AMBER end
+  end
   if o.status == "claimed" and next(ns.Orders.Short(o)) then
     -- Yours, with everything still owed already posted: it only waits to be collected.
     for _, crafter in ipairs(ns.Orders.Crafters(o)) do
@@ -135,9 +156,12 @@ local BOOKS = "in <name> <n> <item>     out <name> <n> <item>     gold <name> <a
 
 -- Goes to where a to-do is dealt with, with its order opened.
 local function goTo(t)
+  if t.kind == "craft" then state.views.craft = "orders" end
   selectTab(t.tab)
   if t.order then
     state.selected = t.order
+    Window.Refresh()
+    reveal(t.order, ORDER_LINES + 2) -- on a long board it may be far down
     Window.Refresh()
   end
 end
@@ -290,11 +314,14 @@ local TABS = {
   {
     key = "craft", title = "Craft", crafter = true, icons = true,
     help = "What to make. Craft next makes the next one you have mats for.",
-    empty = "Nothing to make: no orders picked up, and your kit is stocked.",
+    views = {
+      { "orders", "Orders", "No orders to make." },
+      { "mine", "For myself", "Your kit is stocked. My kit sets what you keep." },
+    },
     columns = {
       { "Consumable", nil, function(c) return c.name end },
-      { "Orders", 70, function(c) return num(c.raiders) end },
-      { "Mine", 60, function(c) return num(c.mine) end },
+      { "For", 170, function(c) return c.whom and table.concat(c.whom, ", ") or "your kit", GREY end },
+      { "Wanted", 70, function(c) return num(c.want) end },
       { "Have", 60, function(c) return num(c.have) end },
       { "To make", 70, function(c) return num(c.make), c.make > 0 and WHITE or GREY end },
       -- How many of the casts your mats cover; in amber, how many they would with what's in
@@ -306,24 +333,31 @@ local TABS = {
         return tostring(c.canMake), RED
       end },
     },
-    rows = function()
-      local crafts = ns.Plan.Build()
-      for _, c in ipairs(crafts) do c.key = c.item end
-      return crafts
-    end,
+    rows = function(view) return ns.Plan.View(view) end,
     status = function()
-      local c = ns.Plan.Next()
-      return c and "Craft next makes one consumable's whole count a press: the game allows no more. Select a row to choose which."
-        or "Nothing you have the mats on you for."
+      for _, c in ipairs(state.rows) do
+        if c.make > 0 and c.canMake > 0 then
+          return "Craft next makes one consumable's whole count a press: the game allows no more. Select a row to choose which."
+        end
+      end
+      return "Nothing here you have the mats on you for."
     end,
     buttons = {
-      -- The selected row, or without one the first you have the mats for.
+      -- The selected row, or without one the first on show you have the mats for.
       { "Craft next", 100, function(c)
-        local ok, message = ns.Plan.Craft(c or ns.Plan.Next())
+        if not c then
+          for _, row in ipairs(state.rows) do
+            if row.make > 0 and row.canMake > 0 then c = row break end
+          end
+        end
+        local ok, message = ns.Plan.Craft(c)
         return (ok and "Now " or "Not started: ") .. message .. "."
       end, function(c)
         if c then return c.make > 0 and c.canMake > 0 end
-        return ns.Plan.Next() ~= nil
+        for _, row in ipairs(state.rows) do
+          if row.make > 0 and row.canMake > 0 then return true end
+        end
+        return false
       end },
     },
     shop = true,
@@ -573,7 +607,7 @@ local TABS = {
         })
       end
       onOff("toasts", "On-screen notices", "news of your orders, on screen", "on-screen notices")
-      onOff("remind", "Reminders", "of mats you owe, every half hour as well as at login", "reminders")
+      onOff("remind", "Reminders every 4 hours", "of mats you owe; you're always reminded at login", "4-hourly reminders")
       onOff("announce", "Chat lines", "news of orders, and each mail or trade recorded", "chat lines")
       onOff("minimap", "Minimap button", "click it to open Alembic; drag it round the minimap", "minimap button", ns.Minimap.IsShown, ns.Minimap.SetShown)
       local scale = ns.Setting("scale")
@@ -593,7 +627,7 @@ local TABS = {
       })
       local names = ns.Orders.CrafterList()
       row("crafters", "Guild's crafters", names and table.concat(names, ", ") or "every alchemist",
-        names and "named in the guild information" or "none named. In the guild information:  Alchemists: Firstname Lastname, ...")
+        names and "marked in the officer notes" or "none named. To name one, write \"alchemist\" in their officer note")
       row("version", "Version", ns.Comm.Version() or "from source", "you're told in chat when a guildmate has a newer one")
       if ns.Orders.IsCrafter() then
         local function list(kind, label, map, note, remove)
@@ -861,13 +895,23 @@ local function orderLines(o)
       local toSend, inMail = ns.Orders.ToSend(o, name)
       local text, n = ns.Catalog.List(toSend)
       local posted, some = ns.Catalog.List(inMail)
+      -- Yours to make: what's come and waits in your mailbox isn't still to mail.
+      local there = {}
+      if name == me then
+        there, toSend = ns.Capture.Cover(o.who, ns.Orders.Short(o, me))
+        text, n = ns.Catalog.List(toSend)
+        posted, some = "", 0
+      end
       if n > 0 then
         lines[#lines + 1] = { left = (name == me and (o.who .. " has still to mail you: ") or ("Still to mail " .. name .. ": ")) .. text, colour = RED }
+      end
+      if next(there) and #lines < ORDER_LINES then
+        lines[#lines + 1] = { left = "In your mailbox, to collect: " .. (ns.Catalog.List(there)), colour = AMBER }
       end
       if some > 0 and #lines < ORDER_LINES then
         lines[#lines + 1] = { left = "In the mail to " .. name .. ", until they collect it: " .. posted, colour = AMBER }
       end
-      if n == 0 and some == 0 then
+      if n == 0 and some == 0 and not next(there) then
         lines[#lines + 1] = { left = (name == me and "You have" or (name .. " has")) .. " all the mats.", colour = GREEN }
       end
     end
@@ -1108,7 +1152,7 @@ local function drawGuide(t)
 end
 
 -- Scrolls so a row and the `extra` rows opened under it all show.
-local function reveal(key, extra)
+function reveal(key, extra)
   local fit = ns.Setting("rows") - extra
   for i, row in ipairs(state.rows) do
     if keyOf(row) == key then
@@ -1195,7 +1239,8 @@ local function draw()
   if state.message then
     frame.hint:SetText(state.message)
   elseif #state.rows == 0 then
-    frame.hint:SetText(t.empty)
+    local _, view = viewOf(t)
+    frame.hint:SetText(view and view[3] or t.empty)
   else
     local more = last - state.offset < #state.rows
       and string.format("%d-%d of %d. Scroll for more.", state.offset + 1, last, #state.rows) or nil
@@ -1215,7 +1260,7 @@ function Window.Refresh()
     frame.detail:Hide()
     frame.order:Hide()
   end
-  state.rows = t.rows()
+  state.rows = t.rows(viewOf(t))
   local previous
   local showing = 0
   for _, other in ipairs(TABS) do
@@ -1260,6 +1305,16 @@ function Window.Refresh()
     b:ClearAllPoints()
     b:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", right, PAD)
     right = right - b:GetWidth() - 6
+  end
+  -- The tab's views, along the foot from the left.
+  for i, b in ipairs(frame.views) do
+    local v = t.views and t.views[i]
+    b.view = v and v[1]
+    b:SetShown(v ~= nil)
+    if v then
+      b:SetText(v[2])
+      markSelected(b, v[1] == viewOf(t))
+    end
   end
   for _, w in ipairs(frame.raidWidgets) do w:SetShown(t.raids == true) end
   frame.raidMore:ClearAllPoints()
@@ -1713,6 +1768,17 @@ local function create()
       Window.Refresh()
     end)
   end
+  frame.views = {}
+  for i = 1, 2 do
+    local b = button(frame, "", 110, function(self)
+      if not self.view then return end
+      state.views[tab().key] = self.view
+      state.offset, state.selected, state.message = 0, nil, nil
+      Window.Refresh()
+    end)
+    if i == 1 then b:SetPoint("BOTTOMLEFT", PAD, PAD) else b:SetPoint("LEFT", frame.views[i - 1], "RIGHT", 4, 0) end
+    frame.views[i] = b
+  end
   frame.shop = button(frame, "Shopping list", 110, function()
     local n = ns.Plan.Shop()
     state.message = n and n > 0 and string.format('Auctionator list "%s": %d items.', ns.Plan.LIST, n) or "See chat."
@@ -1742,6 +1808,7 @@ local function create()
     ns.Skin.Apply("Button", frame.guide.skip)
     ns.Skin.Apply("Font", frame.guide.text)
     local d, basket = frame.detail, frame.basket
+    for _, b in ipairs(frame.views) do ns.Skin.Apply("Button", b) end
     for _, b in ipairs({ frame.shop, frame.raidLess, frame.raidMore, d.less, d.more, d.add, d.remove }) do ns.Skin.Apply("Button", b) end
     ns.Skin.Apply("EditBox", d.qty)
     for _, fs in ipairs({ frame.title, frame.hint, frame.raidCount, d.name, d.makers, d.effect, d.mats, d.howMany, basket.title, basket.count, basket.note }) do

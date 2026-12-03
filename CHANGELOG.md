@@ -1,5 +1,20 @@
 # Alembic
 
+## v0.2.3
+
+- The optional repeat reminder of mats owed comes every four hours, not every half hour. No
+  reminder, at login or after, while you're in a raid group.
+- Mats a raider sent that you haven't taken out of your mailbox yet are shown as in your mailbox,
+  not as missing: on To do, the Board, the opened order and Accounts. They still go in your
+  books only when you take them.
+- The Craft tab has two views, **Orders** and **For myself**, chosen at the foot. Stock and mats
+  count towards orders first.
+- Clicking a to-do scrolls the Board to its order.
+- A raider's copy is told when their mats are in the alchemist's mailbox, and counts them as in the
+  mail: no more reminders for mats already sent, however they were posted. Both need this version.
+- A guild now names its crafters by writing `alchemist` in their officer notes, not by a line in
+  the guild information. Members who can't read officer notes hear the list from a guildmate who can.
+
 ## v0.2.2
 
 - Notices on screen: news of an order (picked up, mats all in, sent) slides in near the top of the

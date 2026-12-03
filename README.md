@@ -86,7 +86,8 @@ of them. **Cancel** on an order's line calls it off; it asks twice.
 
 **Notices.** News of an order slides in near the top of the screen and is said in chat: picked up,
 mats all in, sent. Click a notice to clear it. At login you're reminded who you owe mats. A
-reminder every half hour can be turned on in Settings; it stays quiet in combat, raids and dungeons.
+reminder every four hours can be turned on in Settings. Reminders stay quiet in combat, in a raid
+group, and in raids and dungeons.
 
 **Minimap button.** Click to open, right-click for Settings, drag to move. `/alem minimap` hides it.
 If another addon has loaded LibDBIcon the button is made through that, so addons that tidy minimap
@@ -103,7 +104,7 @@ Anyone who knows an Alchemy recipe gets these tabs automatically.
 | Tab | What it's for |
 | --- | --- |
 | **Board** | Pick up orders, put them back, mark them paid or delivered. |
-| **Craft** | What to make: orders you picked up plus your own kit, less what you hold. |
+| **Craft** | What to make, less what you hold: **Orders** you picked up, and **For myself**, your own kit. |
 | **Mats** | The reagents that takes, what you have, and what's missing. |
 | **Stock** | Everything you hold that alchemy uses or makes. |
 | **My kit** | What you use in a raid, times the raids you want covered. |
@@ -118,7 +119,13 @@ Anyone who knows an Alchemy recipe gets these tabs automatically.
 - **Mats OK** counts the missing mats as received, for someone who paid another way.
 - **Delivered** closes an order handed over where the addon couldn't see.
 
-**Craft.** **Craft next** makes one consumable's whole count: the first on the plan you have the
+**Mats in your mailbox.** You can leave a raider's mats in the mailbox until you craft. Open the
+mailbox once and the addon remembers what each raider sent: To do, the Board and Accounts then say
+the mats are in your mailbox, not missing. They go in your books when you take them. The raider's
+copy is told too, and stops asking for them.
+
+**Craft.** Two views, chosen at the foot: **Orders** to fill and who they're for, and **For
+myself**, your kit. Stock and mats count towards orders first. **Craft next** makes one consumable's whole count: the first on the plan you have the
 mats on you for, or the row you selected. The game lets an addon start a craft only from a click or
 key press, one recipe a press. `/alem craft` does the same from a macro or key binding. Your
 Alchemy window has to be open.
@@ -170,13 +177,14 @@ characters unless one of them has an order with you.
 
 ## For officers
 
-A guild can keep the menu and the board to its designated crafters. Someone who can edit the guild
-information adds a line to it:
+A guild can keep the menu and the board to its designated crafters: write `alchemist` anywhere in
+each one's officer note. Capitals don't matter.
 
-    Alchemists: Vex Ashfall, Brew Mash
+Only the alchemists so marked are then on the menu and can pick orders up. With nobody marked,
+every alchemist with the addon counts. `/alem crafters` shows who is named.
 
-Only the alchemists named are then on the menu and can pick orders up. A first name alone will do.
-With no such line, every alchemist with the addon counts. `/alem crafters` shows who is named.
+Ranks that can't read officer notes hear the list from a guildmate's copy that can, so at least one
+member who reads them needs the addon.
 
 ## Slash commands
 

@@ -36,7 +36,11 @@ end
 -- The plan ----------------------------------------------------------------------------------------
 
 -- Returns crafts, mats, buys:
---   crafts  per consumable: { item, name, raiders, mine, have, make, crafts, canMake, canFetch }
+--   crafts  per consumable: { item, name, raiders, mine, have, make, crafts, canMake, canFetch,
+--           whom, orders, kit }
+--           whom = the raiders it's for, sorted. orders and kit split have, make, crafts, canMake
+--           and canFetch between the raiders' requests and your own kit: stock and mats go to
+--           the orders first
 --           raiders = units open across every request, mine = your kit's target, make = units still
 --           to produce, crafts = casts that takes, canMake = casts the mats on you cover, canFetch =
 --           casts they'd cover with what's in your mailbox and on your banks fetched
@@ -46,12 +50,16 @@ end
 function Plan.Build()
   local demand = {} -- [item] = { raiders, mine }
   local function want(item)
-    demand[item] = demand[item] or { raiders = 0, mine = 0 }
+    demand[item] = demand[item] or { raiders = 0, mine = 0, whom = {}, seen = {} }
     return demand[item]
   end
   for _, r in ipairs(ns.Ledger.Open()) do
     local d = want(r.item)
     d.raiders = d.raiders + r.left
+    if not d.seen[r.who] then
+      d.seen[r.who] = true
+      d.whom[#d.whom + 1] = r.who
+    end
   end
   local buys = {}
   for _, k in ipairs(Plan.Kit()) do
@@ -78,9 +86,24 @@ function Plan.Build()
       canMake = canMake and math.min(canMake, can) or can
       canFetch = canFetch and math.min(canFetch, could) or could
     end
+    canMake, canFetch = canMake or 0, canFetch or 0
+    local forOrders = math.max(0, d.raiders - have)
+    local castsOrders = math.min(casts, math.ceil(forOrders / recipe.qty))
+    local castsKit = casts - castsOrders
+    table.sort(d.whom)
     crafts[#crafts + 1] = {
       kind = "craft", item = item, name = ns.Catalog.ItemName(item), raiders = d.raiders, mine = d.mine, have = have,
-      make = make, crafts = casts, canMake = math.min(casts, canMake or 0), canFetch = math.min(casts, canFetch or 0),
+      make = make, crafts = casts, canMake = math.min(casts, canMake), canFetch = math.min(casts, canFetch),
+      whom = d.whom,
+      orders = {
+        have = math.min(have, d.raiders), make = forOrders, crafts = castsOrders,
+        canMake = math.min(castsOrders, canMake), canFetch = math.min(castsOrders, canFetch),
+      },
+      kit = {
+        have = math.max(0, have - d.raiders), make = make - forOrders, crafts = castsKit,
+        canMake = math.min(castsKit, math.max(0, canMake - castsOrders)),
+        canFetch = math.min(castsKit, math.max(0, canFetch - castsOrders)),
+      },
     }
   end
   table.sort(crafts, function(a, b)
@@ -119,6 +142,27 @@ function Plan.Next()
   for _, c in ipairs((Plan.Build())) do
     if c.make > 0 and c.canMake > 0 then return c end
   end
+end
+
+-- One side of the plan as rows of its own: view "orders" for the raiders' requests, "mine" for
+-- your kit. { item, name, want, have, make, crafts, canMake, canFetch, whom }, what's to make first.
+function Plan.View(view)
+  local out = {}
+  for _, c in ipairs((Plan.Build())) do
+    local want = view == "mine" and c.mine or c.raiders
+    if want > 0 then
+      local part = view == "mine" and c.kit or c.orders
+      out[#out + 1] = {
+        kind = "craft", key = c.item, item = c.item, name = c.name, want = want, whom = view ~= "mine" and c.whom or nil,
+        have = part.have, make = part.make, crafts = part.crafts, canMake = part.canMake, canFetch = part.canFetch,
+      }
+    end
+  end
+  table.sort(out, function(a, b)
+    if (a.make > 0) ~= (b.make > 0) then return a.make > 0 end
+    return a.name < b.name
+  end)
+  return out
 end
 
 -- Starts making a row of the plan: as many casts as the mats on you cover. Call it from a click.

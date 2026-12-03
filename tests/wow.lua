@@ -117,6 +117,7 @@ function tick()
 end
 function UnitClass() return "Class", client.class or "PRIEST" end
 function InCombatLockdown() return client.combat == true end
+function IsInRaid() return client.raid == true end
 function IsInInstance() return client.instance ~= nil, client.instance or "none" end
 client.sounds = {}
 function PlaySound(id) client.sounds[#client.sounds + 1] = id end
@@ -543,8 +544,13 @@ end
 
 client.guild = {} -- member names, as the roster gives them: "Name-Realm"
 function GetNumGuildMembers() return #client.guild end
-function GetGuildRosterInfo(i) return client.guild[i] end
-function GetGuildInfoText() return client.guildInfo or "" end
+client.notes = {} -- officer notes, by the name the roster gives
+function GetGuildRosterInfo(i)
+  local name = client.guild[i]
+  if not name then return nil end
+  return name, nil, nil, nil, nil, nil, "", client.seesNotes ~= false and client.notes[name] or ""
+end
+function CanViewOfficerNote() return client.seesNotes ~= false end
 
 -- Auctionator ---------------------------------------------------------------------------------
 

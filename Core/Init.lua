@@ -12,7 +12,7 @@ ns.DEFAULTS = {
   announce = true, -- a chat line for each mail or trade recorded, and for news of orders
   rows = 16,
   toasts = true, -- news of orders also shows on screen for a few seconds (UI/Notify.lua)
-  remind = false, -- mats you owe are brought up again every half hour, not only at login (Core/Todo.lua)
+  remind = false, -- mats you owe are brought up again every four hours, not only at login (Core/Todo.lua)
   scale = 1, -- of the window
   toured = false, -- whether the walkthrough has been seen, or skipped
   classOnly = false, -- the menu shows only what your class is expected to bring
@@ -47,6 +47,9 @@ function ns.Db()
     db.tracked = db.tracked or {} -- [name] = true: someone outside the guild you keep a ledger for
     db.mailed = db.mailed or {} -- [raider of yours] = { [alchemist] = { [reagent] = { n, short, at } } }: mats in the mail (Orders.InMail)
     db.received = db.received or {} -- [order id] = { [itemID] = n }: what you've collected of your own orders (Orders.Collected)
+    -- db.crafters: { rev, names = { sorted } }, who the guild names as its crafters (Core/Orders.lua); nil until heard
+    db.inbox = db.inbox or {} -- [character] = { at, by = { [sender] = { [itemID] = n } } }: players' mail in its mailbox, as last seen open (Core/Capture.lua)
+    db.waiting = db.waiting or {} -- [alchemist] = { rev, by = { [raider] = { [reagent] = n } } }: mats in their mailbox, as they tell it (Core/Orders.lua)
     db.arrived = db.arrived or {} -- [order id] = when you heard it was sent: until you collect it (Core/Todo.lua)
     db.minimap = db.minimap or { hide = false, minimapPos = 215 } -- the minimap button, as LibDBIcon keeps it
     -- Before this, characters were known by first name alone, so two sharing one were one person,
@@ -253,6 +256,7 @@ function ns.Changed()
     end
   end
   if ns.Orders and ns.Orders.SettleMailed then ns.Orders.SettleMailed() end -- mats collected are no longer in the mail
+  if ns.Orders and ns.Orders.PublishWaiting then ns.Orders.PublishWaiting() end -- nor in your mailbox
   if ns.Catalog and ns.Catalog.SnapSoon then ns.Catalog.SnapSoon() end -- what's needed may have moved
   if pending then return end
   pending = true

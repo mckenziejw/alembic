@@ -282,8 +282,8 @@ test("the alchemist's tabs follow the books", function()
   local text = tabText("accounts")
   check(text:find("Thrall | 7 | 1 | 4 kinds short | 100g+ |  | 100g | just now", 1, true), text)
   text = tabText("craft")
-  check(text:find("Flask of the Titans | 2 |  | 1 | 1 | 0", 1, true), text)
-  check(text:find("Elixir of the Mongoose | 5 |  |  | 5 | 0", 1, true), text)
+  check(text:find("Flask of the Titans | Thrall | 2 | 1 | 1 | 0", 1, true), text)
+  check(text:find("Elixir of the Mongoose | Thrall | 5 |  | 5 | 0", 1, true), text)
   text = tabText("mats")
   check(text:find("Gromsblood | 30 |  |  | 30 | 30s 00c | auction", 1, true), text)
   check(text:find("Crystal Vial | 6 |  |  | 6 | 30s 00c | vendor", 1, true), text)
@@ -316,8 +316,8 @@ test("what a bank alt holds counts as stock, once it's named as a bank", functio
   check(tooltipText():find("Tester Bank, ", 1, true) and tooltipText():find(" = 20", 1, true), tooltipText())
   -- the elixirs on the bank needn't be made again, but only mats on you can be used
   text = tabText("craft")
-  check(text:find("Elixir of the Mongoose | 5 |  | 2 | 3 | 0", 1, true), text)
-  check(text:find("Flask of the Titans | 2 |  | 1 | 1 | 0", 1, true), "four gromsblood here make no flask: " .. text)
+  check(text:find("Elixir of the Mongoose | Thrall | 5 | 2 | 3 | 0", 1, true), text)
+  check(text:find("Flask of the Titans | Thrall | 2 | 1 | 1 | 0", 1, true), "four gromsblood here make no flask: " .. text)
   eq(ns.Catalog.HaveHere(GROMSBLOOD), 4, "here")
   eq(ns.Catalog.Have(GROMSBLOOD), 24, "in all")
   -- mats in your own mailbox count, from when it was last open; a COD's don't
@@ -335,7 +335,7 @@ test("what a bank alt holds counts as stock, once it's named as a bank", functio
   -- the Craft tab says what fetching would allow
   client.bags[8925] = 5 -- vials, which are on you
   text = tabText("craft")
-  check(text:find("Flask of the Titans | 2 |  | 1 | 1 | 0 (1 if fetched)", 1, true), text)
+  check(text:find("Flask of the Titans | Thrall | 2 | 1 | 1 | 0 (1 if fetched)", 1, true), text)
   rowFor(function(c) return c.item == TITANS end):Run("OnEnter")
   local tip = tooltipText()
   check(tip:find("    on you = 4", 1, true), tip)
@@ -458,7 +458,7 @@ test("Craft next makes one consumable's whole count a press", function()
   fire("BAG_UPDATE_DELAYED")
   flush()
   local text, hint = Window.Text()
-  check(text:find("Elixir of the Mongoose | 5 |  |  | 5 | 3", 1, true), text)
+  check(text:find("Elixir of the Mongoose | Thrall | 5 |  | 5 | 3", 1, true), text)
   check(hint:find("Craft next makes one consumable's whole count a press", 1, true), hint)
   check(action("Craft next"):IsEnabled(), "something to craft")
   -- the profession window has to be open
@@ -676,13 +676,15 @@ test("the Settings tab does what the slash commands do", function()
   _, hint = Window.Text()
   check(hint:find("asked the guild", 1, true), hint)
   -- named crafters show
-  client.guildInfo = "Alchemists: Tester, Brew Mash"
+  client.guild = { "Tester", "Brew-Mash", "Jaina" }
+  client.notes = { Tester = "Alchemist", ["Brew-Mash"] = "alchemist, alt of Tester" }
   fire("GUILD_ROSTER_UPDATE")
   text = tabText("settings")
-  check(text:find("Guild's crafters | Brew Mash, Tester | named in the guild information", 1, true), text)
-  client.guildInfo = "nothing"
+  check(text:find("Guild's crafters | Brew Mash, Tester | marked in the officer notes", 1, true), text)
+  client.notes = {}
   fire("GUILD_ROSTER_UPDATE")
-  client.guildInfo = nil
+  check(tabText("settings"):find("Guild's crafters | every alchemist | ", 1, true), tabText("settings"))
+  client.guild = {}
 end)
 
 test("Forget, on Accounts, asks twice", function()
@@ -743,4 +745,102 @@ test("no stray globals", function()
   end
   table.sort(extra)
   eq(table.concat(extra, ", "), "", "unexpected globals")
+end)
+
+test("a raider's mats left in the mailbox are said to be there, until they're taken", function()
+  local VIAL = 8925
+  for _, id in ipairs({ TITANS, GROMSBLOOD, OIL, LOTUS, VIAL }) do client.bags[id] = nil end
+  ns.Db().stock = {}
+  fire("BAG_UPDATE_DELAYED")
+  local o = ns.Orders.List(function(o) return o.who == "Raider1" end)[1]
+  assert(ns.Orders.Claim(o.id))
+  flush()
+  local function todo(kind)
+    for _, t in ipairs((ns.Todo.List())) do
+      if t.kind == kind then return t end
+    end
+  end
+  check(todo("unpaid").text:find("Waiting on Raider1's mats: 1 Flask of the Titans", 1, true), todo("unpaid").text)
+  -- some of them arrive
+  client.mail = {
+    { sender = "Raider1", subject = "mats", items = { { GROMSBLOOD, 30 }, { OIL, 10 } } },
+    { sender = "Raider2", subject = "hello", items = { { LOTUS, 1 } } },
+    { sender = "Raider1", subject = "cod", cod = 500, items = { { LOTUS, 1 } } },
+  }
+  fire("MAIL_INBOX_UPDATE")
+  flush()
+  local t = todo("unpaid")
+  check(t.wait and t.text:find("Waiting on Raider1's mats (some are in your mailbox): ", 1, true), t.text)
+  check(t.text:find("Black Lotus", 1, true) and not t.text:find("Gromsblood", 1, true), t.text)
+  -- and the rest: nothing is in the books yet, but nothing is missing either
+  client.mail[4] = { sender = "Raider1", subject = "more", items = { { LOTUS, 1 }, { VIAL, 1 } } }
+  fire("MAIL_INBOX_UPDATE")
+  fire("MAIL_CLOSED")
+  flush()
+  eq(todo("unpaid"), nil, "not waited on any more")
+  check(todo("fetch").text:find("Raider1's mats are in your mailbox: ", 1, true), todo("fetch").text)
+  check(next(ns.Orders.Short(ns.Orders.Get(o.id), ns.Me())), "still short in the books")
+  local text = tabText("accounts")
+  check(text:find("| in your mailbox |", 1, true), text)
+  -- the to-do opens the order on the board, which says the same
+  Window.SelectTab("todo")
+  rowFor(function(row) return row.kind == "fetch" end):Click()
+  text = Window.Text()
+  check(text:find("Raider1 | 1 Flask of the Titans | mats in your mailbox | ", 1, true), text)
+  check(Window.OrderText():find("In your mailbox, to collect: ", 1, true), Window.OrderText())
+  check(not Window.OrderText():find("has still to mail you", 1, true), Window.OrderText())
+  -- taking them puts them in the books, and out of the mailbox
+  fire("MAIL_SHOW")
+  fire("MAIL_INBOX_UPDATE")
+  AutoLootMailItem(1)
+  AutoLootMailItem(4)
+  flush()
+  eq(next(ns.Orders.Short(ns.Orders.Get(o.id), ns.Me())), nil, "all in")
+  eq(todo("fetch"), nil, "nothing left to fetch")
+  client.mail = {}
+  fire("MAIL_INBOX_UPDATE")
+  eq(#client.errors, 0, "no errors")
+end)
+
+test("the Craft tab keeps orders apart from your own kit", function()
+  -- Raider1's flask, picked up above; and a kit of two flasks a raid.
+  local function view(title)
+    for _, b in ipairs(frame.views) do
+      if b:IsShown() and b:GetText() == title then return b end
+    end
+  end
+  Window.SelectTab("board")
+  check(not view("Orders"), "no views off the Craft tab")
+  client.bags[GROMSBLOOD], client.bags[OIL], client.bags[LOTUS], client.bags[8925] = 30, 10, 1, 1
+  fire("BAG_UPDATE_DELAYED")
+  flush()
+  local text = tabText("craft")
+  check(view("Orders") and view("For myself"), "two views")
+  check(text:find("Flask of the Titans | Raider1 | 1 |  | 1 | 1", 1, true), text)
+  check(not text:find("your kit", 1, true), "the kit isn't among the orders")
+  view("For myself"):Click()
+  text = Window.Text()
+  local raids = ns.Setting("raids")
+  check(text:find(string.format("Flask of the Titans | your kit | %d |  | %d | 0", 2 * raids, 2 * raids), 1, true), text)
+  check(not text:find("Raider1", 1, true), "nor the orders in the kit")
+  -- the mats on you go to the orders first: one flask's worth makes none for the kit
+  check(not action("Craft next"):IsEnabled(), "nothing for yourself to craft")
+  view("Orders"):Click()
+  check(action("Craft next"):IsEnabled(), "the order's can be")
+  -- a flask in stock goes to the order before the kit
+  client.bags[TITANS] = 1
+  fire("BAG_UPDATE_DELAYED")
+  flush()
+  check(Window.Text():find("Flask of the Titans | Raider1 | 1 | 1 |  | ", 1, true), Window.Text())
+  view("For myself"):Click()
+  check(Window.Text():find(string.format("Flask of the Titans | your kit | %d |  | %d | ", 2 * raids, 2 * raids), 1, true), Window.Text())
+  -- a to-do for crafting goes to the orders
+  local _, hint = Window.Text()
+  client.bags[TITANS] = nil
+  fire("BAG_UPDATE_DELAYED")
+  flush()
+  Window.SelectTab("todo")
+  rowFor(function(row) return row.kind == "craft" end):Click()
+  check(Window.Text():find("| Raider1 |", 1, true), Window.Text())
+  eq(#client.errors, 0, "no errors")
 end)

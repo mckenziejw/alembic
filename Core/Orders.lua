@@ -123,32 +123,13 @@ local function sameSet(a, b)
 end
 
 -- Designated crafters ----------------------------------------------------------------------------
--- A guild can name who takes orders in its guild information, which only those it lets can edit:
---   Alchemists: Vex Ashfall, Brew Mash
--- (one such line or several, however capitalised; a first name alone will do). Only the alchemists named are on the
--- menu and can pick orders up. With no such line, every alchemist is.
+-- A guild names who takes orders by writing "alchemist" in their officer note. Only the alchemists
+-- so marked are on the menu and can pick orders up. With nobody marked, every alchemist is.
+-- Not every rank can read officer notes, so a copy that can passes the list to the guild as a
+-- record like any other (key CRAFTERS, in db.crafters = { rev, names = { sorted } }).
+local CRAFTERS = "crafters"
+local MARK = "alchemist" -- in an officer note, however capitalised
 local designated -- nil when the guild names nobody; else { names = { sorted }, set = { [name] = true } }
-
-local function parseCrafters(text)
-  local out
-  for line in text:gmatch("[^\r\n]+") do
-    local _, colon = line:lower():find("^%s*alchemists?%s*:")
-    local names = colon and line:sub(colon + 1)
-    if names then
-      out = out or { names = {}, set = {} }
-      for name in names:gmatch("[^,;]+") do
-        name = ns.Name(name)
-        if name and not out.set[name] then
-          out.set[name] = true
-          out.names[#out.names + 1] = name
-        end
-      end
-    end
-  end
-  if not out or #out.names == 0 then return nil end -- a line naming nobody shuts nobody out
-  table.sort(out.names)
-  return out
-end
 
 -- Whether someone (you, with no name) may take orders: named by the guild, or the guild names nobody.
 function Orders.Designated(name)
@@ -163,20 +144,57 @@ function Orders.CrafterList()
 end
 
 local told -- that you know Alchemy but aren't named: once a session
-function Orders.ReadCrafters()
-  local get = GetGuildInfoText or (C_GuildInfo and C_GuildInfo.GetGuildInfoText)
-  local ok, text = pcall(function() return get and get() end)
-  -- No text is no news: the game hands it over a while after logging in.
-  if not ok or type(text) ~= "string" or text == "" then return end
-  local now = parseCrafters(text)
-  if (designated and table.concat(designated.names, ",")) == (now and table.concat(now.names, ",")) then return end
-  designated = now
-  if now and not told and ns.Identified() and ns.Db().menus[ns.Me()] and not Orders.Designated() then
+-- Takes up what db.crafters now says.
+local function loadCrafters()
+  local held = ns.Db().crafters
+  local before = designated and table.concat(designated.names, ",") or ""
+  designated = nil
+  if held and #held.names > 0 then
+    designated = { names = held.names, set = {} }
+    for _, name in ipairs(held.names) do designated.set[name] = true end
+  end
+  if (designated and table.concat(designated.names, ",") or "") == before then return end
+  if designated and not told and ns.Identified() and ns.Db().menus[ns.Me()] and not Orders.Designated() then
     told = true
-    ns.Print("your guild names its crafters (" .. table.concat(now.names, ", ")
+    ns.Print("your guild names its crafters (" .. table.concat(designated.names, ", ")
       .. ") and you aren't one, so you're not on the menu. /alem crafters says more.")
   end
   ns.Changed()
+end
+
+-- Whether this character's rank shows it officer notes; nil when the game won't say.
+local function seesNotes()
+  local can = (C_GuildInfo and C_GuildInfo.CanViewOfficerNote) or CanViewOfficerNote
+  if not can then return nil end
+  local ok, yes = pcall(can)
+  return ok and yes == true
+end
+
+-- Reads the officer notes, when this character can, and tells the guild if the list has changed.
+function Orders.ReadCrafters()
+  local sees = seesNotes()
+  if sees == false or not (GetNumGuildMembers and GetGuildRosterInfo) then return end
+  local n = GetNumGuildMembers() or 0
+  if n == 0 then return end -- no roster is no news: the game hands it over a while after logging in
+  local names, seen = {}, {}
+  for i = 1, n do
+    local name, _, _, _, _, _, _, note = GetGuildRosterInfo(i)
+    name = ns.Name(name)
+    if name and not seen[name] and type(note) == "string" and note:lower():find(MARK, 1, true) then
+      seen[name] = true
+      names[#names + 1] = name
+    end
+  end
+  -- Not told whether notes can be read, and none marked: that may only be a rank that can't see them.
+  if sees == nil and #names == 0 then return end
+  table.sort(names)
+  local db = ns.Db()
+  local held = db.crafters
+  if held and table.concat(held.names, ",") == table.concat(names, ",") then return end
+  if not held and #names == 0 then return end
+  db.crafters = { rev = math.max(ns.Now(), held and held.rev + 1 or 0), names = names }
+  loadCrafters()
+  ns.Comm.Push(CRAFTERS)
 end
 
 -- Tells the guild what you can make, when that has changed.
@@ -355,11 +373,18 @@ end
 -- What's posted covers the raider's oldest order first, as the alchemist's books will.
 function Orders.InMail(o, crafter)
   local out = {}
-  local mats = (ns.Db().mailed[o.who] or {})[crafter]
-  if not mats or not Orders.Active(o) then return out end
+  if not Orders.Active(o) then return out end
+  -- What the raider's copy saw posted, and what the alchemist's copy says is in their mailbox:
+  -- the same mats seen from either end, so the larger of the two.
+  local pool = {}
+  for id, e in pairs((ns.Db().mailed[o.who] or {})[crafter] or {}) do pool[id] = e.n end
+  local seen = ns.Db().waiting[crafter]
+  for id, n in pairs(seen and ns.Now() - seen.rev < MAIL_LIFE and seen.by[o.who] or {}) do
+    pool[id] = math.max(pool[id] or 0, n)
+  end
+  if not next(pool) then return out end
   local _, orders = owed(o.who, crafter)
-  for id, e in pairs(mats) do
-    local left = e.n
+  for id, left in pairs(pool) do
     for _, other in ipairs(orders) do
       local take = math.min(left, other.short[crafter][id] or 0)
       if other == o then
@@ -370,6 +395,53 @@ function Orders.InMail(o, crafter)
     end
   end
   return out
+end
+
+-- Mats waiting in an alchemist's mailbox ------------------------------------------------------------
+-- An alchemist may leave mats in the mailbox until it's time to craft. Their copy tells the guild
+-- what of each raider's is there (Core/Capture.lua reads the mailbox), as a record like any other:
+-- key WAITING and their name, db.waiting[alchemist] = { rev, by = { [raider] = { [reagent] = n } } }.
+-- A raider's copy counts it as in the mail, however it was posted.
+local WAITING = "w."
+
+local function waitingText(w)
+  local raiders = {}
+  for raider, mats in pairs(w.by) do
+    local ids, parts = {}, {}
+    for id in pairs(mats) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do parts[#parts + 1] = id .. "=" .. mats[id] end
+    raiders[#raiders + 1] = raider .. ":" .. table.concat(parts, ",")
+  end
+  table.sort(raiders)
+  return "w;" .. table.concat(raiders, ";")
+end
+
+-- Says what of the mats you're owed is in your mailbox, when that has changed.
+function Orders.PublishWaiting()
+  if not (ns.Identified() and ns.Capture and ns.Capture.Waiting) then return end
+  local me, db = ns.Me(), ns.Db()
+  local held = db.waiting[me]
+  local by, done = {}, {}
+  for _, o in pairs(db.orders) do
+    if Orders.Active(o) and not done[o.who] and o.short[me] and next(o.short[me]) then
+      done[o.who] = true
+      local total, there = owed(o.who, me), ns.Capture.Waiting(o.who)
+      for id, n in pairs(total) do
+        local have = math.floor(math.min(n, there[id] or 0))
+        if have > 0 then
+          by[o.who] = by[o.who] or {}
+          by[o.who][id] = have
+        end
+      end
+    end
+  end
+  if not held and not next(by) then return end
+  local now = { rev = 0, by = by }
+  if held and waitingText(held) == waitingText(now) then return end
+  now.rev = math.max(ns.Now(), held and held.rev + 1 or 0)
+  db.waiting[me] = now
+  ns.Comm.Push(WAITING .. me)
 end
 
 -- What an order still owes an alchemist that hasn't been posted either: { [reagent] = n }.
@@ -783,9 +855,23 @@ ns.Comm.Serve({
     for name, menu in pairs(ns.Db().menus) do
       if ns.Now() - menu.rev < MENU_LIFE then keys[MENU .. name] = menu.rev end
     end
+    if ns.Db().crafters then keys[CRAFTERS] = ns.Db().crafters.rev end
+    for name, w in pairs(ns.Db().waiting) do
+      if ns.Now() - w.rev < MAIL_LIFE then keys[WAITING .. name] = w.rev end
+    end
     return keys
   end,
   Get = function(key)
+    if key:sub(1, #WAITING) == WAITING then
+      local w = ns.Db().waiting[key:sub(#WAITING + 1)]
+      if w then return w.rev, waitingText(w) end
+      return nil
+    end
+    if key == CRAFTERS then
+      local held = ns.Db().crafters
+      if held then return held.rev, "c;" .. table.concat(held.names, ",") end
+      return nil
+    end
     if key:sub(1, #MENU) == MENU then
       local menu = ns.Db().menus[key:sub(#MENU + 1)]
       if menu then return menu.rev, menuText(menu) end
@@ -795,6 +881,39 @@ ns.Comm.Serve({
     if o and live(o) then return o.rev, orderText(o) end
   end,
   Apply = function(key, rev, text)
+    if key:sub(1, #WAITING) == WAITING then
+      local name = ns.Name(key:sub(#WAITING + 1))
+      local list = text:match("^w;(.*)$")
+      -- Nobody else says what's in your mailbox.
+      if not (name and list) or name == ns.Me() or ns.Now() - rev >= MAIL_LIFE then return end
+      local by = {}
+      for raider, mats in list:gmatch("([^;:]+):([^;]*)") do
+        raider = ns.Name(raider)
+        if raider then
+          by[raider] = {}
+          for id, n in mats:gmatch("(%d+)=(%d+)") do by[raider][tonumber(id)] = tonumber(n) end
+        end
+      end
+      ns.Db().waiting[name] = { rev = rev, by = by }
+      return
+    end
+    if key == CRAFTERS then
+      local list = text:match("^c;(.*)$")
+      if not list then return end
+      local names, seen = {}, {}
+      for name in list:gmatch("[^,]+") do
+        name = ns.Name(name)
+        if name and not seen[name] then
+          seen[name] = true
+          names[#names + 1] = name
+        end
+      end
+      table.sort(names)
+      ns.Db().crafters = { rev = rev, names = names }
+      loadCrafters()
+      Orders.ReadCrafters() -- a copy that reads the notes itself puts right what it's told wrongly
+      return
+    end
     if key:sub(1, #MENU) == MENU then
       local name = ns.Name(key:sub(#MENU + 1))
       local list = text:match("^m;([%d,]*)$")
@@ -835,7 +954,8 @@ ns.On("PLAYER_LOGIN", function()
   for name, menu in pairs(db.menus) do
     if type(menu) ~= "table" or type(menu.items) ~= "table" then db.menus[name] = nil end
   end
-  -- The guild information comes with the roster, some moments after it's asked for.
+  -- The officer notes come with the roster, some moments after it's asked for.
+  loadCrafters()
   local roster = C_GuildInfo and C_GuildInfo.GuildRoster or GuildRoster
   if roster then pcall(roster) end
   Orders.ReadCrafters()
@@ -847,4 +967,3 @@ ns.On("PLAYER_LOGIN", function()
 end)
 
 ns.On("GUILD_ROSTER_UPDATE", function() Orders.ReadCrafters() end)
-ns.On("GUILD_UPDATE", function() Orders.ReadCrafters() end)

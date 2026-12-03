@@ -600,29 +600,35 @@ test("whoever is behind hears that a newer version is out, once", function()
   eq(#client.errors, 0, "nothing broke")
 end)
 
-test("the guild information can name the crafters; with none named, every alchemist is one", function()
+test("officer notes name the crafters, for those who can't read them too; with none named, every alchemist is one", function()
   local function menuBy(w)
     local by = {}
     for _, m in ipairs(as(w).Orders.Menu()) do by[m.item] = table.concat(m.crafters, "+") end
     return by
   end
-  local function tell(text)
-    client.guildInfo = text
+  -- Only Brew's rank reads officer notes: the others hear the list from Brew's copy.
+  local function tell(notes)
+    client.notes = notes
     for _, w in ipairs({ alch, brew, thrall }) do
       as(w)
+      client.seesNotes = w == brew
       fire("GUILD_ROSTER_UPDATE")
     end
+    flush()
+    client.seesNotes = nil
   end
   for _, w in ipairs({ alch, brew, thrall }) do w.online = true end
-  -- nothing about Alembic in it: as before
-  tell("Raids Wed and Sun.\nBe on time.")
+  client.guild = { "Alch", "Brew", "Thrall", "Someone Else-Realm 4 PvP" }
+  -- notes that say nothing of it: as before
+  tell({ Alch = "main tank", Thrall = "dkp 40" })
   eq(as(thrall).Orders.CrafterList(), nil, "nobody named")
   check(menuBy(thrall)[TITANS]:find("Alch+Brew", 1, true), "both on the menu")
   check(as(alch).Orders.IsCrafter(), "Alch an alchemist")
   -- a line naming one of them
   client.chat = {}
-  tell("Raids Wed and Sun.\nalchemists: brew , Someone Else\nBe on time.")
-  eq(table.concat(as(thrall).Orders.CrafterList(), "+"), "Brew+Someone Else", "the names, tidied")
+  tell({ Alch = "main tank", Brew = "Guild Alchemist, dkp 12", ["Someone Else-Realm 4 PvP"] = "alchemist" })
+  eq(table.concat(as(brew).Orders.CrafterList(), "+"), "Brew+Someone Else", "the names, as Brew reads them")
+  eq(table.concat(as(thrall).Orders.CrafterList(), "+"), "Brew+Someone Else", "and as Thrall, who can't, hears them")
   local by = menuBy(thrall)
   eq(by[TITANS], "Brew", "only Brew makes the flask now")
   check(not (by[MONGOOSE] or ""):find("Alch", 1, true), "and Alch is off the elixir too")
@@ -639,7 +645,7 @@ test("the guild information can name the crafters; with none named, every alchem
   check(why:find("names its crafters", 1, true), why)
   client.chat = {}
   SlashCmdList.ALEMBIC("crafters")
-  check(chatText():find("your guild's crafters, from its guild information: Brew, Someone Else", 1, true), chatText())
+  check(chatText():find("your guild's crafters, from its officer notes: Brew, Someone Else", 1, true), chatText())
   check(chatText():find("not seen with Alembic and an Alchemy recipe yet: Someone Else", 1, true), chatText())
   as(brew)
   flush()
@@ -647,16 +653,27 @@ test("the guild information can name the crafters; with none named, every alchem
   -- a first name alone will do for someone with a surname
   eq(as(thrall).Orders.Designated("Brew Mash"), true, "by first name")
   eq(thrall.ns.Orders.Designated("Alch Mash"), false, "and not otherwise")
-  -- the text not being there yet changes nothing; the line going does
-  tell("")
-  check(not as(alch).Orders.IsCrafter(), "no text is no news")
-  tell("Raids Wed and Sun.")
+  -- the roster not being there yet changes nothing; the notes going does
+  local roster, notes = client.guild, client.notes
+  client.guild = {}
+  tell({})
+  check(not as(alch).Orders.IsCrafter(), "no roster is no news")
+  client.guild, client.notes = roster, notes
+  -- a list sent by someone who can't have read it is put right by a copy that can
+  as(brew)
+  client.seesNotes = true
+  brew.ns.Comm.Receive("D;crafters;" .. (brew.ns.Db().crafters.rev + 5) .. ";1;1;c;Alch", "Thrall")
+  eq(table.concat(brew.ns.Orders.CrafterList(), "+"), "Brew+Someone Else", "Brew goes by the notes")
+  flush()
+  client.seesNotes = nil
+  eq(table.concat(as(thrall).Orders.CrafterList(), "+"), "Brew+Someone Else", "and says so")
+  tell({ Alch = "main tank" })
   check(as(alch).Orders.IsCrafter(), "Alch is back")
   check(menuBy(thrall)[MONGOOSE]:find("Alch", 1, true), "with the elixir")
   client.chat = {}
   SlashCmdList.ALEMBIC("crafters")
   check(chatText():find("names no crafters", 1, true), chatText())
-  client.guildInfo = nil
+  client.guild, client.notes = {}, {}
   eq(#client.errors, 0, "nothing broke")
 end)
 
@@ -725,6 +742,76 @@ test("mats a raider posts are in the mail, on their side only, until the alchemi
   assert(Orders.Cancel(o.id))
   flush()
   eq(next(raider.ns.Db().mailed), nil, "forgotten once nothing is owed")
+  eq(#client.errors, 0, "nothing broke")
+end)
+
+test("mats seen in the alchemist's mailbox count as in the mail for the raider, however they were posted", function()
+  local maker = client_("Box Maker", { [TITANS_RECIPE] = true })
+  local raider = client_("Box Raider")
+  flush()
+  local o = assert(as(raider).Orders.Place({ [TITANS] = 2 }))
+  as(maker)
+  flush()
+  assert(maker.ns.Orders.Claim(o.id))
+  as(raider)
+  flush()
+  local Orders = raider.ns.Orders
+  local function mine() return Orders.Get(o.id) end
+  local function owes()
+    for _, t in ipairs((raider.ns.Todo.List())) do
+      if t.kind == "mail" then return t end
+    end
+  end
+  check(owes(), "the raider owes mats")
+  -- the raider's copy saw nothing posted (an alt, an old version); the alchemist opens the mailbox
+  as(maker)
+  client.mail = {
+    { sender = "Box Raider", subject = "mats", items = { { GROMSBLOOD, 20 }, { GROMSBLOOD, 20 }, { OIL, 20 } } },
+    { sender = "Thrall", subject = "not yours", items = { { GROMSBLOOD, 20 } } },
+  }
+  fire("MAIL_INBOX_UPDATE")
+  fire("MAIL_CLOSED")
+  flush()
+  as(raider)
+  flush()
+  local toSend, inMail = Orders.ToSend(mine(), "Box Maker")
+  eq(inMail[GROMSBLOOD], 40, "forty gromsblood, as the alchemist's mailbox has it")
+  eq(inMail[OIL], 20, "and the oil")
+  eq(toSend[GROMSBLOOD], 20, "twenty still to send")
+  eq(toSend[OIL], nil, "no more oil")
+  check(owes().text:find("20 Gromsblood", 1, true), owes().text)
+  eq(Orders.Short(mine(), "Box Maker")[GROMSBLOOD], 60, "none of it counted in yet")
+  -- what the raider's own copy saw posted is the same mail, not more
+  raider.ns.Db().mailed["Box Raider"] = { ["Box Maker"] = { [GROMSBLOOD] = { n = 40, short = 60, at = raider.ns.Now() } } }
+  toSend, inMail = Orders.ToSend(mine(), "Box Maker")
+  eq(inMail[GROMSBLOOD], 40, "forty, not eighty")
+  raider.ns.Db().mailed = {}
+  -- the rest arrives: nothing left to send, so nothing to be reminded of
+  as(maker)
+  client.mail[3] = { sender = "Box Raider", subject = "rest", items = { { GROMSBLOOD, 20 }, { LOTUS, 2 }, { 8925, 2 } } }
+  fire("MAIL_INBOX_UPDATE")
+  flush()
+  as(raider)
+  flush()
+  eq(next((Orders.ToSend(mine(), "Box Maker"))), nil, "nothing more to send")
+  eq(owes(), nil, "and no to-do for it")
+  client.chat = {}
+  eq(raider.ns.Todo.Remind(), false, "nor a reminder")
+  -- the alchemist takes it all: counted in, and no longer waiting
+  as(maker)
+  AutoLootMailItem(1)
+  AutoLootMailItem(3)
+  flush()
+  eq(next(maker.ns.Db().waiting["Box Maker"].by), nil, "the alchemist's mailbox holds none of it now")
+  as(raider)
+  flush()
+  eq(next(Orders.Short(mine(), "Box Maker")), nil, "all in")
+  eq(next(Orders.InMail(mine(), "Box Maker")), nil, "and nothing in the mail")
+  -- nobody else says what's in your mailbox
+  as(maker)
+  maker.ns.Comm.Receive("D;w.Box Maker;" .. (maker.ns.Now() + 99) .. ";1;1;w;Box Raider:8846=5", "Box Raider")
+  eq(next(maker.ns.Db().waiting["Box Maker"].by), nil, "a copy that says otherwise is ignored")
+  client.mail = {}
   eq(#client.errors, 0, "nothing broke")
 end)
 

@@ -122,7 +122,7 @@ test("To do: waiting, then mats to mail once it's picked up, with a notice on sc
   ns.SetSetting("toasts", true)
 end)
 
-test("mats owed are brought up every half hour, and not in a fight or at a mailbox", function()
+test("mats owed are brought up every four hours, and not in a fight, a raid group or at a mailbox", function()
   local OWE = "You owe mats: Brew 60 Gromsblood"
   client.uptime = 10000
   local had = chatCount(OWE)
@@ -133,33 +133,36 @@ test("mats owed are brought up every half hour, and not in a fight or at a mailb
   tick()
   eq(chatCount(OWE), had + 1, "reminded")
   eq((lastNotice()), "You owe mats to Brew.", "on screen, just who")
-  client.uptime = client.uptime + 600
+  client.uptime = client.uptime + 7200
   tick()
   eq(chatCount(OWE), had + 1, "not again so soon")
-  client.uptime = client.uptime + 1800
+  client.uptime = client.uptime + 14400
   client.combat = true
   tick()
   eq(chatCount(OWE), had + 1, "not in combat")
   client.combat, client.instance = nil, "raid"
   tick()
   eq(chatCount(OWE), had + 1, "nor in a raid")
-  client.instance = nil
+  client.instance, client.raid = nil, true
+  tick()
+  eq(chatCount(OWE), had + 1, "nor in a raid group, wherever you are")
+  client.raid = nil
   tick()
   eq(chatCount(OWE), had + 2, "once you're free")
   -- opening a mailbox says nothing
-  client.uptime = client.uptime + 1900
+  client.uptime = client.uptime + 14500
   fire("MAIL_SHOW")
   fire("MAIL_CLOSED")
   eq(chatCount(OWE), had + 2, "not at the mailbox")
-  client.uptime = client.uptime - 1900
+  client.uptime = client.uptime - 14500
   -- chat lines off: a reminder is still said; reminders off: nothing is
   ns.SetSetting("announce", false)
-  client.uptime = client.uptime + 1900
+  client.uptime = client.uptime + 14500
   tick()
   eq(chatCount(OWE), had + 3, "reminders have their own switch")
   ns.SetSetting("announce", true)
   ns.SetSetting("remind", false)
-  client.uptime = client.uptime + 1900
+  client.uptime = client.uptime + 14500
   tick()
   eq(chatCount(OWE), had + 3, "off")
   -- the one at login is said all the same
