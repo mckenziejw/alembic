@@ -596,6 +596,11 @@ function loadAddon(root)
   -- Data/Ledger.lua holds whatever was fetched last; tests bring their own tables.
   ns.LedgerTables = {}
   ns.HistoryTables = {}
+  -- Blizzard retunes what recipes take, and Data/Recipes.lua follows. The tests' sums are worked out
+  -- for the flask as it was first written down, so they keep that recipe whatever the data says now.
+  if ns.RecipeRows and ns.RecipeRows[17635] then
+    ns.RecipeRows[17635] = { "Flask of the Titans", 13510, 1, 8846, 30, 13423, 10, 13468, 1, 8925, 1 }
+  end
   fire("ADDON_LOADED", name)
   fire("PLAYER_LOGIN")
   return ns

@@ -1,5 +1,14 @@
 # Alembic
 
+## v0.2.5
+
+- Recipes follow Blizzard's hotfix of 11 December 2026, which cut what 26 Alchemy recipes take.
+  A flask is 20 of its main herb and 6 of its second, not 30 and 10: Flask of the Titans is 20
+  Gromsblood and 6 Stonescale Oil. Greater Mageblood Elixir, Major and Superior Mana Potion,
+  Mighty Rage Potion, Elixir of the Phalanx and others take an herb or two less.
+- Everyone should update, alchemists first: what an order is short of comes from its alchemist's
+  copy, and one on the old version still asks for the old amounts.
+
 ## v0.2.4
 
 - A guild names its crafters by writing `alchemist` in their guild note, the public one every
