@@ -36,6 +36,7 @@ function ns.Db()
       if type(key) ~= "string" then db.known[key] = nil end
     end
     db.log = db.log or {} -- an alchemist's own books: every mat, consumable and coin (Core/Ledger.lua)
+    db.diary = db.diary or {} -- your own orders' side of it: what you sent your alchemists and had from them (Ledger.Note)
     db.nextId = db.nextId or 1
     db.alias = db.alias or {} -- [alt] = main: an alt's mail and requests count as the main's
     db.mine = db.mine or {} -- [name] = true: your own characters, whose mail is never a raider's

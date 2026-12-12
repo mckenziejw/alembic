@@ -10,17 +10,34 @@ local CHEAP = 10000 -- a vendor reagent at 1g or less is a vial or the like
 local recipes = {} -- [spellID] = unpacked recipe
 local making -- [itemID] = the recipe that makes it
 
+local function unpackRow(id, row)
+  local reagents = {}
+  for i = REAGENTS_AT, #row, 2 do
+    reagents[#reagents + 1] = { id = row[i], qty = row[i + 1] }
+  end
+  return { id = id, name = row[1], output = row[2], qty = row[3], reagents = reagents }
+end
+
 function Catalog.Recipe(id)
   local recipe = recipes[id]
   if recipe then return recipe end
   local row = ns.RecipeRows[id]
   if not row then return nil end
-  local reagents = {}
-  for i = REAGENTS_AT, #row, 2 do
-    reagents[#reagents + 1] = { id = row[i], qty = row[i + 1] }
-  end
-  recipe = { id = id, name = row[1], output = row[2], qty = row[3], reagents = reagents }
+  recipe = unpackRow(id, row)
   recipes[id] = recipe
+  return recipe
+end
+
+-- A recipe as it was at a time gone by: Blizzard changes what recipes take (Data/History.lua).
+local past = {} -- [row] = unpacked recipe
+local function asOf(recipe, at)
+  for _, change in ipairs(ns.RecipeHistory or {}) do
+    local row = at < change.before and change.rows[recipe.id]
+    if row then
+      past[row] = past[row] or unpackRow(recipe.id, row)
+      return past[row]
+    end
+  end
   return recipe
 end
 
@@ -112,10 +129,12 @@ end
 
 -- What `units` of an item take to make: { [reagentID] = qty }, vials included: whoever orders
 -- supplies them too. Fractions are kept (a recipe that makes two halves its reagents a unit).
-function Catalog.Reagents(itemID, units, into)
+-- at: what they took at that time, for something already made; without it, what they take today.
+function Catalog.Reagents(itemID, units, into, at)
   into = into or {}
   local recipe = Catalog.Making(itemID)
   if not recipe then return into end
+  if at then recipe = asOf(recipe, at) end
   for _, reagent in ipairs(recipe.reagents) do
     into[reagent.id] = (into[reagent.id] or 0) + reagent.qty * units / recipe.qty
   end

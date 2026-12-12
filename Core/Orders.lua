@@ -476,6 +476,20 @@ function Orders.MakingMine(name)
   return false
 end
 
+-- Whether someone is making or ever made something of an order of yours or your other characters',
+-- as far back as the board remembers: whoever's mail and trades belong in your diary.
+function Orders.MadeMine(name)
+  if not name or name == ns.Me() then return false end
+  for _, o in pairs(ns.Db().orders) do
+    if ns.IsMine(o.who) then
+      for _, maker in pairs(o.makers) do
+        if maker == name then return true end
+      end
+    end
+  end
+  return false
+end
+
 -- You collected these from an alchemist (nil: the game didn't name the sender): what of it your
 -- orders were waiting for from them is marked received, oldest order first. Returns that part,
 -- { [itemID] = n }, or nil when none of it was.

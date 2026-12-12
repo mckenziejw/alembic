@@ -66,6 +66,7 @@ Settings starts it again.
 | **Menu** | Everything an alchemist in the guild can make, and who makes it. |
 | **My orders** | Your orders: status, who has them, mats still to mail. |
 | **Board** | Every order waiting or being made. |
+| **Log** | What you sent the alchemists making your orders, and what you had from them. |
 | **Settings** | Notices, reminders, chat lines, minimap button, window size, walkthrough. |
 
 **To do** lists mats to mail and to whom, and orders sent to you that are in your mailbox (press
@@ -78,6 +79,11 @@ Click a basket line to change how many, or the **x** to take it out. The box sea
 
 **My orders.** Click an order to see each item, the alchemist making it, and what to mail to each
 of them. **Cancel** on an order's line calls it off; it asks twice.
+
+**Log.** Mail and trades with an alchemist who is making, or made, an order of yours are written
+down as they happen: the mats and coin you sent, the consumables and anything else you collected.
+Only you see it, and nothing is worked out from it. It's there to look back on when an order and
+your alchemist's books disagree. It starts with this version: nothing from before is in it.
 
 - An order can be shared between alchemists. You then mail each of them the mats for their part.
 - Mats count as received when the alchemist collects them. Until then, what you've posted shows
@@ -150,7 +156,8 @@ doesn't count as yours.
 
 **Accounts and Log.** One row a raider: what's left to deliver, mats in or short, what the
 shortfall is worth, coin paid, what they owe. The Log lists everything recorded and lets you delete
-a wrong entry.
+a wrong entry. It has two views, chosen at the foot: **My books**, and **My orders**, the log
+everyone has of their own orders.
 
 ### What is recorded by itself
 
@@ -242,7 +249,9 @@ The tests run the addon against `tests/wow.lua`, a stand-in for the game client 
 several clients at once and carry what they say to each other. Nothing in them is the real game:
 mail, trades, crafting and the guild channel are only proved by playing.
 
-`Data/Recipes.lua` is generated from game data and isn't edited by hand.
+`Data/Recipes.lua` is generated from game data and isn't edited by hand. When Blizzard changes a
+recipe, the recipe as it was goes in `Data/History.lua`, by hand, with the time the change went
+live: the books cost a delivery by the recipe in force when it was made.
 
 ### Releasing
 

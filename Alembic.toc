@@ -10,6 +10,7 @@
 
 Core\Init.lua
 Data\Recipes.lua
+Data\History.lua
 Data\Classes.lua
 Core\Catalog.lua
 Core\Comm.lua

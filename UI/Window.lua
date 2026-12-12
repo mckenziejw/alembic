@@ -29,12 +29,18 @@ local selectTab
 local reveal -- function(key, extra): scrolls so a row and the extra rows under it show
 
 -- Which of a tab's views is up: its key and its spec; nil for a tab without any.
+local function viewsOf(t)
+  if type(t.views) == "function" then return t.views() end
+  return t.views
+end
+
 local function viewOf(t)
-  if not t.views then return nil end
-  for _, v in ipairs(t.views) do
+  local views = viewsOf(t)
+  if not views then return nil end
+  for _, v in ipairs(views) do
     if v[1] == state.views[t.key] then return v[1], v end
   end
-  return t.views[1][1], t.views[1]
+  return views[1][1], views[1]
 end
 
 -- The items the menu narrows to for this character's class (Data/Classes.lua): nil when none are listed.
@@ -62,7 +68,8 @@ end
 --   help       what the tab is for and what to do on it, shown under the tabs
 --   icons      rows have an item: its icon goes before the first column
 --   views      { { key, title, empty }, ... }: the tab shows one of these at a time, chosen by
---              buttons at the foot; rows(view) is told which
+--              buttons at the foot; rows(view) is told which. Or a function giving that, or nil
+--              when the tab has only the one view for this character.
 -- A column may put a button on each row: action(row) -> its label (nil: none), run(row) -> message.
 
 local function matsCell(a)
@@ -540,13 +547,24 @@ local TABS = {
     },
   },
   {
-    key = "log", title = "Log", crafter = true,
+    -- An alchemist's books, and for everyone the diary of their own orders: what went to and
+    -- came from the alchemists making them. Someone who only orders sees just the diary.
+    key = "log", title = "Log",
     help = "Everything recorded, newest first.",
-    placeholder = BOOKS,
-    empty = "Nothing recorded yet.",
+    views = function()
+      if not ns.Orders.IsCrafter() then return nil end
+      return {
+        { "books", "My books", "Nothing recorded yet." },
+        { "mine", "My orders", "Nothing recorded yet. What you send an alchemist making your order, and what you collect from them, is listed here." },
+      }
+    end,
+    placeholder = function()
+      return ns.Orders.IsCrafter() and state.views.log ~= "mine" and BOOKS or nil
+    end,
+    empty = "Nothing recorded yet. What you send an alchemist making your order, and what you collect from them, is listed here.",
     columns = {
       { "When", 80, function(e) return ns.Ago(ns.Now() - e.at), GREY end },
-      { "Raider", 140, function(e)
+      { "With", 140, function(e)
         local main = ns.Main(e.who)
         return main ~= e.who and (e.who .. " (" .. main .. ")") or e.who
       end },
@@ -558,8 +576,8 @@ local TABS = {
       end },
       { "By", 70, function(e) return e.via or "", GREY end },
     },
-    rows = function()
-      local log, out = ns.Db().log, {}
+    rows = function(view)
+      local log, out = view == "books" and ns.Db().log or ns.Db().diary, {}
       for i = #log, 1, -1 do
         out[#out + 1] = log[i]
       end
@@ -1308,7 +1326,8 @@ function Window.Refresh()
   end
   -- The tab's views, along the foot from the left.
   for i, b in ipairs(frame.views) do
-    local v = t.views and t.views[i]
+    local views = viewsOf(t)
+    local v = views and views[i]
     b.view = v and v[1]
     b:SetShown(v ~= nil)
     if v then

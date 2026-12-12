@@ -909,3 +909,74 @@ test("mats collected from a sender the game can't name go to the one raider shor
   eq(times, 1, "said once for the mail")
   eq(#client.errors, 0, "nothing broke")
 end)
+
+test("whoever orders keeps a diary of what went to their alchemist and what came back", function()
+  local maker = client_("Diary Maker", { [TITANS_RECIPE] = true })
+  local raider = client_("Diary Raider")
+  flush()
+  local o = assert(as(raider).Orders.Place({ [TITANS] = 2 }))
+  as(maker)
+  flush()
+  assert(maker.ns.Orders.Claim(o.id))
+  as(raider)
+  flush()
+  local function diary()
+    local out = {}
+    for _, e in ipairs(raider.ns.Db().diary) do
+      out[#out + 1] = table.concat({ e.k, e.who, tostring(e.item or "coin"), e.n, e.via, e.me }, " ")
+    end
+    return table.concat(out, "; ")
+  end
+  eq(diary(), "", "nothing yet")
+  -- mats and coin posted to the alchemist
+  client.letter = { items = { { GROMSBLOOD, 20 }, { GROMSBLOOD, 20 }, { OIL, 20 } } }
+  fire("MAIL_SEND_INFO_UPDATE")
+  SetSendMailMoney(50000)
+  SendMail("Diary Maker", "mats", "")
+  flush()
+  check(diary():find("out Diary Maker " .. GROMSBLOOD .. " 40 mail Diary Raider", 1, true), diary())
+  check(diary():find("out Diary Maker " .. OIL .. " 20 mail Diary Raider", 1, true), diary())
+  check(diary():find("gold Diary Maker coin -50000 mail Diary Raider", 1, true), diary())
+  -- mail to anyone else, and a COD, are not the order's business
+  local n = #raider.ns.Db().diary
+  client.letter = { items = { { GROMSBLOOD, 20 } } }
+  fire("MAIL_SEND_INFO_UPDATE")
+  SetSendMailMoney(0)
+  SendMail("Brew", "a gift", "")
+  flush()
+  client.letter = { items = { { GROMSBLOOD, 20 } } }
+  fire("MAIL_SEND_INFO_UPDATE")
+  SetSendMailCOD(100)
+  SendMail("Diary Maker", "for a price", "")
+  flush()
+  SetSendMailCOD(0)
+  eq(#raider.ns.Db().diary, n, "neither is written down")
+  -- what they collect from the alchemist: the flasks, and anything else in the mail
+  client.mail = { { sender = "Diary Maker", subject = "flasks", items = { { TITANS, 2 }, { GROMSBLOOD, 3 } } } }
+  fire("MAIL_INBOX_UPDATE")
+  AutoLootMailItem(1)
+  flush()
+  check(diary():find("in Diary Maker " .. TITANS .. " 2 mail", 1, true), diary())
+  check(diary():find("in Diary Maker " .. GROMSBLOOD .. " 3 mail", 1, true), diary())
+  -- a trade, both ways
+  client.trade = { who = "Diary Maker", mine = { { LOTUS, 2 } }, theirs = { { OIL, 4 } }, myMoney = 10000, theirMoney = 0 }
+  fire("TRADE_SHOW")
+  fire("TRADE_ACCEPT_UPDATE", 1, 1)
+  fire("TRADE_CLOSED")
+  fire("UI_INFO_MESSAGE", LE_GAME_ERR_TRADE_COMPLETE, ERR_TRADE_COMPLETE)
+  check(diary():find("out Diary Maker " .. LOTUS .. " 2 trade", 1, true), diary())
+  check(diary():find("in Diary Maker " .. OIL .. " 4 trade", 1, true), diary())
+  check(diary():find("gold Diary Maker coin -10000 trade", 1, true), diary())
+  -- leftovers sent back once the order is done still count: it was their alchemist
+  raider.ns.Orders.Get(o.id).status = "done"
+  client.mail = { { sender = "Diary Maker", subject = "spare", items = { { GROMSBLOOD, 7 } } } }
+  fire("MAIL_INBOX_UPDATE")
+  TakeInboxItem(1, 1)
+  flush()
+  check(diary():find("in Diary Maker " .. GROMSBLOOD .. " 7 mail", 1, true), diary())
+  eq(#raider.ns.Db().log, 0, "and none of it is books")
+  -- the alchemist's side is their books, not a diary
+  as(maker)
+  eq(#maker.ns.Db().diary, 0, "the alchemist's diary is empty")
+  eq(#client.errors, 0, "nothing broke")
+end)

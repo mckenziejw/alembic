@@ -52,6 +52,18 @@ local function record(kind, who, items, via)
   end
 end
 
+-- Your own orders' side: what passes between you and an alchemist who is making or made an order
+-- of yours goes in your diary (Ledger.Note), whether or not you keep books yourself.
+local function note(kind, who, items, via)
+  for item, n in pairs(items) do
+    if n > 0 then ns.Ledger.Note({ k = kind, who = who, item = item, n = n, via = via }) end
+  end
+end
+
+local function noteGold(who, copper, via)
+  if copper ~= 0 then ns.Ledger.Note({ k = "gold", who = who, n = copper, via = via }) end
+end
+
 -- Mail you collect --------------------------------------------------------------------------------
 
 -- Whether a subject is one of the auction house's ("Auction expired: ..."), whatever the item.
@@ -89,7 +101,7 @@ local function readMail(index)
     m.tracked = Capture.Tracked(m.who)
     if not m.tracked then
       if ns.IsMine(sender) then return nil end -- your own, and no order: say nothing
-      if not ns.Orders.MakingMine(m.who) then
+      if not ns.Orders.MadeMine(m.who) then -- not your alchemist either
         if (itemCount or 0) > 0 or m.money > 0 then untracked(m.who, "mail from") end
         return nil
       end
@@ -125,6 +137,10 @@ end
 -- What was just taken from a mail: your alchemist's consumables are marked received on your
 -- orders; the rest goes in your books under whoever sent it.
 local function took(m, items, money)
+  if m.who and ns.Orders.MadeMine(m.who) then
+    note("in", m.who, items, "mail")
+    noteGold(m.who, money, "mail")
+  end
   local got = ns.Orders.Collected(m.who, items) -- with no name, from whichever alchemist is making it
   if got then
     for item in pairs(got) do items[item] = (items[item] or 0) - got[item] end
@@ -289,13 +305,13 @@ local function sent(recipient)
   if not who then return end
   local items, any = readDraft()
   if not any then items = draft.items end
-  local isCod = math.max(GetSendMailCOD and GetSendMailCOD() or 0, draft.cod) > 0
-  if not isCod then mailing = { who = who, items = items } end
+  local cod = math.max(GetSendMailCOD and GetSendMailCOD() or 0, draft.cod)
+  local isCod = cod > 0
+  local money = math.max(GetSendMailMoney and GetSendMailMoney() or 0, draft.money)
+  if isCod then money = 0 end -- a COD asks for coin, it doesn't send any
+  if not isCod then mailing = { who = who, items = items, money = money } end
   if not isCod and (ns.IsMine(who) or ns.Db().banks[who]) then posting = { who = who, items = items } end
   if not Capture.Tracked(who) then return end
-  local money = math.max(GetSendMailMoney and GetSendMailMoney() or 0, draft.money)
-  local cod = math.max(GetSendMailCOD and GetSendMailCOD() or 0, draft.cod)
-  if cod > 0 then money = 0 end -- a COD asks for coin, it doesn't send any
   sending = { who = who, items = items, money = money }
 end
 if hooksecurefunc and SendMail then hooksecurefunc("SendMail", sent) end
@@ -304,6 +320,10 @@ ns.On("MAIL_SEND_SUCCESS", function()
   local s, p, m = sending, posting, mailing
   sending, posting, mailing, draft.items, draft.money, draft.cod = nil, nil, nil, {}, 0, 0
   if p then ns.Catalog.Posted(p.who, p.items) end
+  if m and ns.Orders.MadeMine(m.who) then
+    note("out", m.who, m.items, "mail")
+    noteGold(m.who, -m.money, "mail")
+  end
   local noted = m and ns.Orders.Mailed(m.who, m.items)
   if noted and ns.Setting("announce") then
     ns.Print(string.format("in the mail to %s for your order: %s. It counts once they collect it.", m.who, (ns.Catalog.List(noted))))
@@ -351,6 +371,11 @@ ns.On("UI_INFO_MESSAGE", function(kind, message)
   if not (done and trade) then return end
   local t = trade
   trade = nil
+  if ns.Orders.MadeMine(ns.Name(t.who)) then
+    note("in", t.who, t.theirs, "trade")
+    note("out", t.who, t.mine, "trade")
+    noteGold(t.who, t.theirMoney - t.myMoney, "trade")
+  end
   if ns.IsMine(t.who) and not Capture.Tracked(t.who) then return end
   if not Capture.Tracked(t.who) then return untracked(t.who, "the trade with") end
   record("in", t.who, t.theirs, "trade")

@@ -12,8 +12,8 @@
 -- An account replays a raider's entries and what you picked up of their orders, in order of time:
 -- an item of an order counts from when you picked it up, so nothing handed over before then fills it.
 -- Items in are mats you hold for them. Items out are, in turn: their own mats going back; a
--- consumable delivered, which fills their oldest unfilled order and uses up the mats it takes to
--- make; or anything else, which they then owe you.
+-- consumable delivered, which fills their oldest unfilled order and uses up the mats it took to
+-- make at the time; or anything else, which they then owe you.
 local _, ns = ...
 local Ledger = {}
 ns.Ledger = Ledger
@@ -37,16 +37,39 @@ function Ledger.Add(entry)
   return entry
 end
 
+-- An entry of the books or the diary, where it is in its list, and the list.
 function Ledger.Entry(id)
-  for i, e in ipairs(ns.Db().log) do
-    if e.id == id then return e, i end
+  for _, list in ipairs({ ns.Db().log, ns.Db().diary }) do
+    for i, e in ipairs(list) do
+      if e.id == id then return e, i, list end
+    end
   end
 end
 
 function Ledger.Remove(id)
-  local entry, i = Ledger.Entry(id)
+  local entry, i, list = Ledger.Entry(id)
   if not entry then return nil end
-  table.remove(ns.Db().log, i)
+  table.remove(list, i)
+  ns.Changed()
+  return entry
+end
+
+-- Your diary: the other side of the books, kept by whoever orders. What you sent an alchemist
+-- making an order of yours and what you had from them, in the books' own form (k = "in": they
+-- gave you; "out": you gave them; "gold": copper they paid you, negative when you paid them),
+-- with `me`, the character of yours it was. Nothing is worked out from it and nobody else sees
+-- it: it is there to look back on when an order and its alchemist's books disagree.
+local DIARY_MAX = 500
+
+function Ledger.Note(entry)
+  local db = ns.Db()
+  entry.id = db.nextId
+  db.nextId = db.nextId + 1
+  entry.at = entry.at or ns.Now()
+  entry.who = ns.Name(entry.who)
+  entry.me = ns.Me()
+  table.insert(db.diary, entry)
+  while #db.diary > DIARY_MAX do table.remove(db.diary, 1) end
   ns.Changed()
   return entry
 end
@@ -95,7 +118,8 @@ local function account(accounts, who)
   return a
 end
 
-local function deliver(a, item, n)
+-- at: when it was handed over. It used up the mats its recipe took then.
+local function deliver(a, item, n, at)
   a.delivered[item] = (a.delivered[item] or 0) + n
   local unfilled = n
   for _, r in ipairs(a.requests) do
@@ -105,7 +129,7 @@ local function deliver(a, item, n)
       r.left, unfilled = r.left - fill, unfilled - fill
     end
   end
-  for reagent, qty in pairs(ns.Catalog.Reagents(item, n)) do
+  for reagent, qty in pairs(ns.Catalog.Reagents(item, n, nil, at)) do
     a.held[reagent] = (a.held[reagent] or 0) - qty
   end
 end
@@ -155,7 +179,7 @@ local function replay()
         end
         if n > 0 then
           if ns.Catalog.Making(e.item) then
-            deliver(a, e.item, n)
+            deliver(a, e.item, n, e.at)
           else
             a.held[e.item] = (a.held[e.item] or 0) - n
           end

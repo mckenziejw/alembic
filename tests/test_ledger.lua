@@ -82,6 +82,46 @@ test("a delivery fills the oldest request and uses the mats", function()
   eq(next(ns.Orders.Short(second)), nil, "with its mats in")
 end)
 
+test("a delivery is costed by the recipe of its day, an open order by today's", function()
+  local MAGEBLOOD, BLINDWEED, TEARS = 250341, 8839, 8836
+  local change = ns.RecipeHistory[1]
+  check(change.rows[1250790], "the history has the elixir as it was")
+  eq(Catalog.Reagents(MAGEBLOOD, 1)[BLINDWEED], 2, "two blindweed today")
+  eq(Catalog.Reagents(MAGEBLOOD, 1, nil, change.before - 1)[BLINDWEED], 3, "three before the change")
+  eq(Catalog.Reagents(MAGEBLOOD, 1, nil, change.before)[BLINDWEED], 2, "two from the change on")
+  eq(Catalog.Reagents(TITANS, 1, nil, change.before - 1)[LOTUS], 1, "a recipe as it was, whole")
+  eq(Catalog.Reagents(MONGOOSE, 1, nil, 0)[SILVERSAGE], 2, "one that never changed is today's")
+
+  -- Twenty elixirs made and handed over before the change used all sixty blindweed sent for them.
+  reset()
+  local now = client.now
+  client.now = change.before - 86400
+  order("Thrall", { [MAGEBLOOD] = 20 })
+  Ledger.Items("in", "Thrall", BLINDWEED, 60)
+  Ledger.Items("in", "Thrall", TEARS, 40)
+  Ledger.Items("in", "Thrall", VIAL, 20)
+  Ledger.Items("out", "Thrall", MAGEBLOOD, 20)
+  client.now = change.before + 86400
+  Ledger.Invalidate()
+  local a = Ledger.Account("Thrall")
+  eq(a.held[BLINDWEED], 0, "none left over")
+  eq(a.spare[TEARS], nil, "nor tears")
+  -- So a new order is short of all its mats, at today's recipe.
+  order("Thrall", { [MAGEBLOOD] = 10 })
+  a = Ledger.Account("Thrall")
+  eq(a.short[BLINDWEED], 20, "twenty blindweed for ten")
+  eq(a.short[TEARS], 10, "ten tears")
+  -- And one delivered now uses today's.
+  Ledger.Items("in", "Thrall", BLINDWEED, 20)
+  Ledger.Items("in", "Thrall", TEARS, 10)
+  Ledger.Items("in", "Thrall", VIAL, 10)
+  Ledger.Items("out", "Thrall", MAGEBLOOD, 10)
+  a = Ledger.Account("Thrall")
+  eq(a.held[BLINDWEED], 0, "all used")
+  check(not a.isShort, "settled")
+  client.now = now
+end)
+
 test("a delivery nobody asked for is still owed for", function()
   reset()
   Ledger.Items("out", "Jaina", MONGOOSE, 5)

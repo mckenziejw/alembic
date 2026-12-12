@@ -1,5 +1,16 @@
 # Alembic
 
+## v0.2.6
+
+- Everyone has a **Log** tab: what you sent the alchemists making your orders, by mail or trade,
+  and what you collected from them. It's yours alone, and it's there to look back on when an order
+  and its alchemist's books disagree. An alchemist's Log shows it beside their books, as
+  **My orders**.
+- Fixed: after v0.2.5, an alchemist's books costed consumables delivered before Blizzard's hotfix
+  by the new, cheaper recipes, so a raider looked to have mats left over and a new order could
+  show its mats as in when they weren't. A delivery is now costed by the recipe in force when it
+  was made. Alchemists should update; what their orders are short of corrects itself.
+
 ## v0.2.5
 
 - Recipes follow Blizzard's hotfix of 11 December 2026, which cut what 26 Alchemy recipes take.
